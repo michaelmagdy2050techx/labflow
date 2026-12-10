@@ -96,11 +96,18 @@ describe('lab administration: branches, staff and roles', () => {
     expect(r.body.setup.emailed).toBe(false);
     const link = r.body.setup.link as string;
     expect(link).toMatch(new RegExp(`^http://${lab.host}/set-password#t=`));
+    // a manager on a non-default port gets a link with that port
+    const viaPort = new HostClient(t.app, `${lab.host}:3000`);
+    for (const [k, v] of owner.cookies) viaPort.cookies.set(k, v);
+    const again = await viaPort.post(`/api/v1/staff/${r.body.id}/setup-link`);
+    expect(again.body.link).toMatch(new RegExp(`^http://${lab.host}:3000/set-password#t=`));
+    const fresh = again.body.link as string;
 
-    const weak = await acceptLink(lab.host, t, link, 'short');
+    const weak = await acceptLink(lab.host, t, fresh, 'short');
     expect(weak.check.body).toMatchObject({ fullNameAr: 'منى استقبال', login: '***3333', firstTime: true });
     expect(weak.set.body.error?.code).toBe('WEAK_PASSWORD');
-    const ok = await acceptLink(lab.host, t, link, 'reception password 1');
+    const ok = await acceptLink(lab.host, t, fresh, 'reception password 1');
+    expect((await acceptLink(lab.host, t, link, 'reception password 1')).set.body.error?.code).toBe('SETUP_LINK_INVALID');
     expect(ok.set.status).toBe(200);
     // used once only
     expect((await ok.c.post('/api/v1/auth/staff/password-setup', { token: ok.token, password: 'another password 2' })).body.error?.code).toBe('SETUP_LINK_INVALID');

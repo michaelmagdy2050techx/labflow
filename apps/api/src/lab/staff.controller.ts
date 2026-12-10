@@ -21,6 +21,17 @@ import { RequestContextStore } from '../tenancy/tenant-context.js';
 import { assertBranchesInScope, assertCanGrant, lockLimit, scopeOf } from './scope.js';
 import { type IssuedLink, SetupLinkService } from './setup-links.service.js';
 
+/**
+ * Host (with port) the manager is using, for links back to this lab. The Host header already resolved to
+ * this lab; anything that does not match the resolved hostname falls back to it.
+ */
+function publicHost(req: Request): string {
+  const resolved = RequestContextStore.get()!.host;
+  const raw = (req.headers.host ?? '').toLowerCase();
+  const m = /^([a-z0-9.-]+)(:\d{1,5})?$/.exec(raw);
+  return m && m[1] === resolved ? raw : resolved;
+}
+
 const RoleAssignment = z.object({ roleId: z.uuid(), branchId: z.uuid().nullable().default(null) }).strict();
 const contact = {
   email: z
@@ -159,7 +170,7 @@ export class StaffController {
         actorType: 'STAFF', actorId: p.userId, action: 'staff.create', entityType: 'User', entityId: created.id,
         metadata: { branchIds, roleIds: b.roles.map((r) => r.roleId) }, meta,
       }, db);
-      const link = await this.links.create(db, p.tenantId, created.id, RequestContextStore.get()!.host);
+      const link = await this.links.create(db, p.tenantId, created.id, publicHost(req));
       return { user: await db.user.findUniqueOrThrow({ where: { id: created.id }, select }), link, lab: await this.labName(db, p.tenantId) };
     });
     await this.rbac.invalidate(p.tenantId);
@@ -249,13 +260,13 @@ export class StaffController {
   @Post(':id/setup-link')
   @HttpCode(200)
   @RequirePermission('employees.manage')
-  async setupLink(@CurrentStaff() p: StaffPrincipal, @CurrentAccess() a: Access, @Param('id', ParseUUIDPipe) id: string, @Meta() meta: RequestMeta) {
+  async setupLink(@CurrentStaff() p: StaffPrincipal, @CurrentAccess() a: Access, @Param('id', ParseUUIDPipe) id: string, @Req() req: Request, @Meta() meta: RequestMeta) {
     if (id === p.userId) throw AppError.forbidden('SELF_SETUP_LINK', 'غيّر كلمة السر بتاعتك من حسابك.');
     const { user, link, lab } = await this.db.tx(p.tenantId, async (db) => {
       const target = await this.manageable(db, a, id, p.userId);
       if (target.isOwner) throw AppError.forbidden('OWNER_IMMUTABLE', 'صاحب المعمل يغيّر كلمة السر بنفسه.');
       if (!target.isActive) throw AppError.conflict('STAFF_NOT_ACTIVE', 'شغّل الحساب الأول.');
-      const link = await this.links.create(db, p.tenantId, id, RequestContextStore.get()!.host);
+      const link = await this.links.create(db, p.tenantId, id, publicHost(req));
       await this.audit.record(p.tenantId, { actorType: 'STAFF', actorId: p.userId, action: 'staff.setup_link', entityType: 'User', entityId: id, meta }, db);
       return { user: target, link, lab: await this.labName(db, p.tenantId) };
     });

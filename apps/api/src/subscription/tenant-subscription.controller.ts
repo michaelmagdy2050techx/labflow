@@ -4,6 +4,7 @@ import type { StaffPrincipal } from '../auth/auth.types.js';
 import { CurrentStaff } from '../auth/guards.js';
 import { TenantDb } from '../database/tenant-db.service.js';
 import { EntitlementService } from '../entitlements/entitlements.service.js';
+import { FEATURES } from '../entitlements/feature-catalog.js';
 import { AllowInactiveTenant, TenantRoute } from '../tenancy/surface.js';
 
 /**
@@ -36,6 +37,8 @@ export class TenantSubscriptionController {
       subscription: sub,
       entitlements: (await this.entitlements.forTenant(p.tenantId)).features,
       usage: { 'limit.branches': branches, 'limit.users': users },
+      /** Names for the keys above, so the dashboard shows the plan without its own copy of the catalog. */
+      features: FEATURES.map((f) => ({ key: f.key, category: f.category, nameAr: f.nameAr, nameEn: f.nameEn })),
     };
   }
 }
