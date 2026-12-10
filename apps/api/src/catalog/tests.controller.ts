@@ -131,6 +131,11 @@ export class TestsController {
     if (!t) throw AppError.notFound();
     const { price, internalCost, testOptions, testBranchAvailabilities, testReferenceRanges, priceHistories, tenantId: _t, ...rest } = t;
     const pricing = can(a, 'catalog.pricing');
+    const changers = pricing && priceHistories.length
+      ? new Map(
+          (await this.db.read(p.tenantId, (db) => db.user.findMany({ where: { id: { in: [...new Set(priceHistories.map((h) => h.changedById))] } }, select: { id: true, fullNameAr: true } }))).map((u) => [u.id, u.fullNameAr]),
+        )
+      : new Map<string, string>();
     return {
       ...rest,
       price: money(price.toString()),
@@ -139,7 +144,7 @@ export class TestsController {
       options: testOptions,
       branches: testBranchAvailabilities.map((b) => ({ ...b, priceOverride: moneyOrNull(b.priceOverride) })),
       ranges: testReferenceRanges.map(rangeOut),
-      priceHistory: pricing ? priceHistories.map((h) => ({ ...h, oldPrice: moneyOrNull(h.oldPrice), newPrice: money(h.newPrice.toString()) })) : [],
+      priceHistory: pricing ? priceHistories.map((h) => ({ ...h, changedBy: changers.get(h.changedById) ?? null, oldPrice: moneyOrNull(h.oldPrice), newPrice: money(h.newPrice.toString()) })) : [],
     };
   }
 

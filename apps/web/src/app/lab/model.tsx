@@ -167,3 +167,153 @@ export function Tag({ tone = "quiet", children }: { tone?: "quiet" | "ok" | "war
   }[tone];
   return <span className={`inline-flex items-center whitespace-nowrap rounded px-1.5 py-0.5 text-xs font-medium ${cls}`}>{children}</span>;
 }
+
+// ---- patients ----
+
+export type Sex = "MALE" | "FEMALE";
+export const sexLabel: Record<Sex, string> = { MALE: "ذكر", FEMALE: "أنثى" };
+
+export interface Patient {
+  id: string;
+  patientNo: string;
+  fullNameAr: string;
+  fullNameEn: string | null;
+  sex: Sex | null;
+  birthDate: string | null;
+  nationalId: string | null;
+  phone: string | null;
+  email: string | null;
+  addressText: string | null;
+  preferredBranchId: string | null;
+  isActive: boolean;
+  createdAt: string;
+}
+
+export interface Paged<T> {
+  items: T[];
+  page: number;
+  pageSize: number;
+  total: number;
+}
+
+/** "34 سنة", "7 شهور" or "12 يوم" from a YYYY-MM-DD birth date. */
+export function ageText(birthDate: string | null): string {
+  if (!birthDate) return "—";
+  const b = new Date(`${birthDate}T00:00:00`);
+  const now = new Date();
+  let years = now.getFullYear() - b.getFullYear();
+  if (now.getMonth() < b.getMonth() || (now.getMonth() === b.getMonth() && now.getDate() < b.getDate())) years--;
+  if (years >= 2) return `${years} سنة`;
+  const months = (now.getFullYear() - b.getFullYear()) * 12 + now.getMonth() - b.getMonth() - (now.getDate() < b.getDate() ? 1 : 0);
+  if (months >= 1) return `${months} ${months <= 10 ? "شهور" : "شهر"}`;
+  return `${Math.max(0, Math.floor((now.getTime() - b.getTime()) / 86_400_000))} يوم`;
+}
+
+// ---- catalog ----
+
+export type ResultType = "NUMERIC" | "TEXT" | "OPTION" | "CALCULATED";
+export const resultTypeLabel: Record<ResultType, string> = { NUMERIC: "رقم", TEXT: "نص", OPTION: "اختيار من قايمة", CALCULATED: "محسوب من تحاليل تانية" };
+export type CapColor = "lavender" | "red" | "gold" | "sky" | "grey" | "green";
+export const capColorLabel: Record<CapColor, string> = { lavender: "بنفسجي", red: "أحمر", gold: "أصفر/ذهبي", sky: "أزرق فاتح", grey: "رمادي", green: "أخضر" };
+
+export interface Lookup {
+  id: string;
+  code: string;
+  nameAr: string;
+  nameEn: string;
+  isActive: boolean;
+  tests: number;
+}
+export interface Category extends Lookup {
+  parentId: string | null;
+  sortOrder: number;
+}
+export interface Container extends Lookup {
+  capColor: CapColor | null;
+  volumeMl: string | null;
+}
+
+export interface TestRow {
+  id: string;
+  code: string;
+  nameAr: string;
+  nameEn: string;
+  categoryId: string | null;
+  specimenTypeId: string | null;
+  containerTypeId: string | null;
+  resultType: ResultType;
+  defaultUnit: string | null;
+  turnaroundHours: number;
+  fastingHours: number;
+  price: string;
+  isActive: boolean;
+  isOrderableOnline: boolean;
+  isOutsourced: boolean;
+  approvedRanges: number;
+}
+
+export type RangeStatus = "DRAFT" | "APPROVED" | "RETIRED";
+export interface Range {
+  id: string;
+  unit: string;
+  sex: Sex | null;
+  ageMinDays: number | null;
+  ageMaxDays: number | null;
+  low: string | null;
+  high: string | null;
+  criticalLow: string | null;
+  criticalHigh: string | null;
+  textNormal: string | null;
+  displayText: string | null;
+  status: RangeStatus;
+  createdAt: string;
+  reviewedAt: string | null;
+  createdBy: { id: string; fullNameAr: string };
+  reviewedBy: { id: string; fullNameAr: string } | null;
+}
+
+export interface TestDetail extends Omit<TestRow, "approvedRanges"> {
+  slug: string;
+  descriptionAr: string | null;
+  descriptionEn: string | null;
+  preparationAr: string | null;
+  preparationEn: string | null;
+  methodology: string | null;
+  decimals: number;
+  internalCost: string | null;
+  outsourceLabName: string | null;
+  loincCode: string | null;
+  calculationFormula: string | null;
+  options: { id: string; valueAr: string; valueEn: string; isAbnormal: boolean }[];
+  branches: { branchId: string; isAvailable: boolean; priceOverride: string | null }[];
+  ranges: Range[];
+  priceHistory: { id: string; branchId: string | null; oldPrice: string | null; newPrice: string; reason: string | null; changedAt: string; changedBy: string | null }[];
+}
+
+export interface Package {
+  id: string;
+  type: "PACKAGE" | "PANEL" | "PROFILE";
+  code: string;
+  nameAr: string;
+  nameEn: string;
+  descriptionAr: string | null;
+  price: string;
+  isActive: boolean;
+  isOrderableOnline: boolean;
+  sortOrder: number;
+  tests: { id: string; code: string; nameAr: string; nameEn: string; price: string; isActive: boolean }[];
+  itemsTotal: string;
+}
+export const packageTypeLabel: Record<Package["type"], string> = { PACKAGE: "باقة", PANEL: "مجموعة تحاليل (Panel)", PROFILE: "بروفايل" };
+
+/** Age band of a range in words, from days. */
+export function ageBand(min: number | null, max: number | null): string {
+  const fmt = (d: number) => (d % 365 === 0 ? `${d / 365} سنة` : d % 30 === 0 ? `${d / 30} شهر` : `${d} يوم`);
+  if (min === null && max === null) return "كل الأعمار";
+  if (min === null) return `أقل من ${fmt(max!)}`;
+  if (max === null) return `${fmt(min)} فأكثر`;
+  return `من ${fmt(min)} لأقل من ${fmt(max)}`;
+}
+
+/** Egyptian pound amounts as typed; the API returns exact strings, shown as they are. */
+export const egp = (v: string) => `${v} ج.م`;

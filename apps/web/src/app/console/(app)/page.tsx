@@ -134,7 +134,7 @@ function TenantTable() {
           <Notice>{list.error instanceof ApiError ? list.error.message : "مش قادرين نجيب المعامل."}</Notice>
         </div>
       )}
-      <div className="overflow-x-auto">
+      <div className="relative overflow-x-auto">
         <table className="w-full min-w-[760px] text-sm">
           <thead className="text-xs text-ink-3">
             <tr>

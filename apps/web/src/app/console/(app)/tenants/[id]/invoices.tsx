@@ -56,7 +56,7 @@ export function Invoices({ tenantId, hasSubscription }: { tenantId: string; hasS
           <Notice>{errorText(invoices.error)}</Notice>
         </div>
       )}
-      <div className="overflow-x-auto">
+      <div className="relative overflow-x-auto">
         <table className="w-full min-w-[640px] text-sm">
           <thead className="text-xs text-ink-3">
             <tr>

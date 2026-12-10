@@ -14,6 +14,8 @@ const INACTIVE = new Set(["SUSPENDED", "CANCELLED", "PENDING_DELETION"]);
 /** Only pages that exist. Each shows when the user holds its permission somewhere; the API re-checks. */
 const nav: { href: string; label: string; permission?: string; whileSuspended?: boolean }[] = [
   { href: "/", label: "الرئيسية", whileSuspended: true },
+  { href: "/patients", label: "المرضى", permission: "patients.read" },
+  { href: "/catalog", label: "التحاليل والأسعار", permission: "catalog.read" },
   { href: "/branches", label: "الفروع", permission: "branches.read" },
   { href: "/staff", label: "الموظفين", permission: "employees.read" },
   { href: "/roles", label: "الأدوار والصلاحيات", permission: "employees.read" },

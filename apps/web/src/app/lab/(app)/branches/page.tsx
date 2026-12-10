@@ -56,7 +56,7 @@ export default function Branches() {
         ) : list.isError ? (
           <p className="px-4 py-6 text-sm text-crit">{errorText(list.error)}</p>
         ) : (
-          <div className="overflow-x-auto">
+          <div className="relative overflow-x-auto">
             <table className="w-full min-w-[40rem] text-sm">
               <thead className="text-xs text-ink-3">
                 <tr className="border-b border-line">
