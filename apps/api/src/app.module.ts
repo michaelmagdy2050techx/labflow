@@ -7,9 +7,13 @@ import { ConfigModule } from './config/config.module.js';
 import type { Env } from './config/env.js';
 import { CryptoModule } from './crypto/crypto.module.js';
 import { DatabaseModule } from './database/database.module.js';
+import { EntitlementsModule } from './entitlements/entitlements.module.js';
 import { HealthController } from './health/health.controller.js';
+import { PlatformModule } from './platform/platform.module.js';
+import { RegistrationController } from './public/registration.controller.js';
 import { RedisModule } from './redis/redis.module.js';
 import { TenancyModule } from './tenancy/tenancy.module.js';
+import { TenantSubscriptionController } from './subscription/tenant-subscription.controller.js';
 import { TenantProfileController } from './tenant-profile/tenant-profile.controller.js';
 
 @Module({})
@@ -17,8 +21,8 @@ export class AppModule {
   static register(env: Env): DynamicModule {
     return {
       module: AppModule,
-      imports: [ConfigModule.forRoot(env), DatabaseModule, RedisModule, CryptoModule, AuditModule, TenancyModule, AuthModule],
-      controllers: [HealthController, TenantProfileController],
+      imports: [ConfigModule.forRoot(env), DatabaseModule, RedisModule, CryptoModule, AuditModule, TenancyModule, AuthModule, EntitlementsModule, PlatformModule],
+      controllers: [HealthController, TenantProfileController, RegistrationController, TenantSubscriptionController],
       providers: [{ provide: APP_FILTER, useClass: HttpExceptionFilter }],
     };
   }

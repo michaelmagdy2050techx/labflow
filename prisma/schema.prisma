@@ -581,7 +581,8 @@ model PlanPrice {
   plan          SubscriptionPlan @relation(fields: [planId], references: [id], onDelete: Cascade)
   subscriptions Subscription[]
 
-  @@unique([planId, interval, currency, isActive])
+  /// One ACTIVE price per (plan, interval, currency): partial unique index in migration 20261210120000.
+  @@index([planId, interval, currency])
 }
 
 /// Every feature/limit the product can gate. Keys are referenced in code (e.g. "module.inventory", "limit.branches").

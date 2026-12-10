@@ -28,6 +28,7 @@ export class TenantResolver {
   async resolve(rawHost: string | undefined): Promise<RequestContext> {
     const host = normalizeHost(rawHost);
     if (host === this.env.PLATFORM_HOST) return { host, surface: 'platform', tenant: null };
+    if (host === this.env.TENANT_BASE_DOMAIN || host === `www.${this.env.TENANT_BASE_DOMAIN}`) return { host, surface: 'marketing', tenant: null };
     if (!host) return { host, surface: 'unknown', tenant: null };
 
     const tenant = await this.lookup(host);

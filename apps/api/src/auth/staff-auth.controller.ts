@@ -13,7 +13,7 @@ import { InjectEnv } from '../config/config.module.js';
 import { verifyPassword } from '../crypto/passwords.js';
 import { SecretBox, tenantScope } from '../crypto/secret-box.js';
 import { TenantDb } from '../database/tenant-db.service.js';
-import { TenantRoute } from '../tenancy/surface.js';
+import { AllowInactiveTenant, TenantRoute } from '../tenancy/surface.js';
 import { RequestContextStore } from '../tenancy/tenant-context.js';
 import type { StaffPrincipal } from './auth.types.js';
 import { clearAuthCookies, COOKIES, setAuthCookies } from './cookies.js';
@@ -29,9 +29,13 @@ const EnrollConfirmBody = z.object({ code: z.string().regex(/^\d{6}$/, 'الكو
 const badCredentials = (): AppError => AppError.unauthorized('INVALID_CREDENTIALS', 'بيانات الدخول غلط');
 const scopeOf = (tenantId: string) => ({ kind: 'staff', tenantId }) as const;
 
-/** Lab staff sign-in on the lab's own host. Accounts exist per lab: no login crosses tenants. */
+/**
+ * Lab staff sign-in on the lab's own host. Accounts exist per lab: no login crosses tenants.
+ * Allowed while the lab is suspended, so staff can see why, pay and export their data.
+ */
 @ApiTags('staff-auth')
 @TenantRoute()
+@AllowInactiveTenant()
 @Controller('v1/auth/staff')
 export class StaffAuthController {
   constructor(

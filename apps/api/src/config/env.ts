@@ -40,6 +40,8 @@ export const envSchema = z
     /** Lab staff session (12 h). */
     STAFF_REFRESH_TTL_SECONDS: z.coerce.number().int().positive().default(12 * 3600),
     COOKIE_SECURE: bool.optional(),
+    /** Run the subscription lifecycle job in this process (one instance is elected by a Redis lock). */
+    RUN_SCHEDULER: bool.default(true),
     /** Seconds a resolved host stays cached. */
     TENANT_CACHE_TTL_SECONDS: z.coerce.number().int().min(0).default(60),
   })

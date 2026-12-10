@@ -32,13 +32,25 @@ export class HostClient {
     return res;
   }
 
-  async post(path: string, body?: object, headers: Record<string, string> = {}): Promise<request.Response> {
+  post(path: string, body?: object, headers: Record<string, string> = {}): Promise<request.Response> {
+    return this.write('post', path, body, headers);
+  }
+
+  put(path: string, body?: object | unknown[], headers: Record<string, string> = {}): Promise<request.Response> {
+    return this.write('put', path, body, headers);
+  }
+
+  delete(path: string, headers: Record<string, string> = {}): Promise<request.Response> {
+    return this.write('delete', path, undefined, headers);
+  }
+
+  private async write(method: 'post' | 'put' | 'delete', path: string, body: object | unknown[] | undefined, headers: Record<string, string>): Promise<request.Response> {
     if (!this.csrf) {
       const r = await this.get('/api/v1/auth/csrf');
       this.csrf = r.body.csrfToken as string;
     }
     const res = await request(this.app.getHttpServer())
-      .post(path)
+      [method](path)
       .set('Host', this.host)
       .set('Cookie', this.cookieHeader())
       .set('x-csrf-token', this.csrf)

@@ -25,7 +25,7 @@ export interface PublicTenantProfile {
 @Public()
 @ApiTags('tenant')
 @TenantRoute()
-@Controller('v1/tenant/profile')
+@Controller('v1/public/tenant')
 export class TenantProfileController {
   constructor(private readonly db: TenantDb) {}
 

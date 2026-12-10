@@ -8,7 +8,7 @@ export interface ResolvedTenant {
 }
 
 /** Which product surface the request's Host belongs to. */
-export type Surface = 'platform' | 'tenant' | 'unknown';
+export type Surface = 'marketing' | 'platform' | 'tenant' | 'unknown';
 
 export interface RequestContext {
   host: string;

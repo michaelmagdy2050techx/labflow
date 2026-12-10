@@ -26,6 +26,7 @@ const testEnv: Record<string, string> = {
   MASTER_ENCRYPTION_KEY: Buffer.alloc(32, 7).toString('base64'),
   COOKIE_SECURE: 'false',
   TENANT_CACHE_TTL_SECONDS: '0',
+  RUN_SCHEDULER: 'false',
 };
 
 // globalSetup runs in the main process and needs the same variables.

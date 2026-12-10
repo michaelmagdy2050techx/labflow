@@ -8,7 +8,7 @@ describe('tenant resolution over HTTP', () => {
   let t: TestApp;
   let lab1: SeededTenant;
   let lab2: SeededTenant;
-  const get = (host: string, path = '/api/v1/tenant/profile') => request(t.app.getHttpServer()).get(path).set('Host', host);
+  const get = (host: string, path = '/api/v1/public/tenant') => request(t.app.getHttpServer()).get(path).set('Host', host);
 
   beforeAll(async () => {
     t = await createTestApp();
@@ -25,7 +25,7 @@ describe('tenant resolution over HTTP', () => {
   });
 
   it('ignores tenant hints in headers and query strings', async () => {
-    const r = await get(lab1.host, `/api/v1/tenant/profile?tenantId=${lab2.id}&tenant=${lab2.slug}`)
+    const r = await get(lab1.host, `/api/v1/public/tenant?tenantId=${lab2.id}&tenant=${lab2.slug}`)
       .set('X-Tenant', lab2.slug)
       .set('X-Tenant-Id', lab2.id)
       .set('X-Forwarded-Host', lab2.host)
@@ -38,8 +38,10 @@ describe('tenant resolution over HTTP', () => {
     expect(JSON.stringify(r.body)).not.toMatch(/lab\.test|slug/);
   });
 
-  it('hides tenant routes on the platform host', async () => {
+  it('hides tenant routes on the platform and marketing hosts', async () => {
     await get('console.lab.test').expect(404);
+    await get('lab.test').expect(404);
+    await get('www.lab.test').expect(404);
   });
 
   it('does not resolve labs that are pending approval or rejected', async () => {

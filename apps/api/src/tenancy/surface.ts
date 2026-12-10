@@ -12,6 +12,8 @@ type Declared = Surface | 'any';
 export const PlatformRoute = (): ClassDecorator & MethodDecorator => SetMetadata(SURFACE, 'platform');
 /** Controller/handler is served only on a tenant host (subdomain or verified custom domain). */
 export const TenantRoute = (): ClassDecorator & MethodDecorator => SetMetadata(SURFACE, 'tenant');
+/** Public product site on the root domain: plans, lab registration. */
+export const MarketingRoute = (): ClassDecorator & MethodDecorator => SetMetadata(SURFACE, 'marketing');
 /** Served on every host (health checks, TLS ask endpoint). */
 export const AnyHost = (): ClassDecorator & MethodDecorator => SetMetadata(SURFACE, 'any');
 /** Tenant route that still works when the tenant is suspended (e.g. reading the subscription to pay). */
