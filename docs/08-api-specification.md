@@ -1,0 +1,241 @@
+# 08 — API Endpoint Specification
+
+## 1. Conventions
+
+| Topic | Convention |
+| --- | --- |
+| Base path | `/api/v1` (versioned; breaking changes → `/api/v2`, v1 kept for ≥ 12 months) |
+| Tenant | Resolved from host (or verified `X-Tenant` hint for mobile). **Never** from body/query. |
+| Auth | Web: httpOnly cookies + `x-csrf-token` on unsafe methods. Mobile/API keys: `Authorization: Bearer`. |
+| Content | JSON; uploads `multipart/form-data`; PDF/CSV downloads stream with `Cache-Control: no-store` |
+| Validation | Zod schemas from `packages/contracts`; unknown fields rejected (`strict`) |
+| Errors | `{ "error": { "code": "RESULT_ALREADY_RELEASED", "message": "<localised>", "details": … } }` with HTTP status |
+| Pagination | `?page=1&pageSize=50` (max 200) or `?cursor=…&limit=…` for feeds; response `{ items, page, pageSize, total }` |
+| Filtering | `?filter[status]=RELEASED&filter[branchId]=…&q=search`; allow-listed fields per endpoint |
+| Sorting | `?sort=-createdAt,name` (allow-listed) |
+| Idempotency | `Idempotency-Key` header on payments, refunds, bookings, order creation |
+| Concurrency | `ETag`/`If-Match` on catalog, results and settings updates |
+| Rate limits | Per tenant + per user/IP; OTP, login, search, booking and public endpoints have stricter limits; `429` with `Retry-After` |
+| Docs | OpenAPI 3.1 at `/api/docs` (non-production) generated from Zod contracts |
+| Money | Strings in JSON (`"125.50"`) with `currency`, to avoid float parsing |
+
+Legend for the **Auth** column: `public` (tenant host, no login) · `patient` · `doctor` · `staff:<permission>` ·
+`platform:<role>` · `collector` (staff with collector role) · `key:<scope>` (API key).
+`[F:feature]` marks plan-gated endpoints.
+
+## 2. Auth
+
+| Method | Path | Auth | Purpose |
+| --- | --- | --- | --- |
+| GET | `/auth/csrf` | public | Issue CSRF token |
+| POST | `/auth/staff/login` | public | Email/phone + password → MFA challenge or session |
+| POST | `/auth/staff/mfa/verify` | public (challenge) | TOTP/OTP second factor |
+| POST | `/auth/staff/mfa/enroll` · `/confirm` | staff | Enrol TOTP |
+| POST | `/auth/staff/password/forgot` · `/reset` | public | Password reset by OTP/email link |
+| POST | `/auth/patient/otp` · `/verify` | public | Patient OTP login (privacy consent on first login) |
+| POST | `/auth/doctor/login` · `/mfa/verify` | public | Doctor portal login |
+| POST | `/auth/{kind}/refresh` | cookie/refresh token | Rotate refresh token (reuse → revoke all) |
+| POST | `/auth/{kind}/logout` | any | Revoke session |
+| GET | `/auth/me` | any | Current actor, tenant, permissions, features, branches |
+| GET/DELETE | `/auth/sessions` · `/auth/sessions/{id}` | any | List / revoke own sessions |
+| POST | `/platform/auth/login` · `/mfa/verify` · `/refresh` · `/logout` | public (platform host) | Platform login (MFA mandatory) |
+
+## 3. Platform (console host only)
+
+| Method | Path | Auth |
+| --- | --- | --- |
+| GET | `/platform/analytics/overview` (labs by status, MRR, ARR, churn, plan mix) | platform:* |
+| GET | `/platform/analytics/usage` (storage, API, orders by tenant) | platform:* |
+| GET/POST | `/platform/tenants` | read: platform:*, create: SUPER_ADMIN |
+| GET/PATCH | `/platform/tenants/{id}` | read: *, update: SUPER_ADMIN |
+| POST | `/platform/tenants/{id}/approve` · `/reject` | SUPER_ADMIN |
+| POST | `/platform/tenants/{id}/suspend` · `/reactivate` | SUPER_ADMIN |
+| POST | `/platform/tenants/{id}/schedule-deletion` · `/cancel-deletion` | SUPER_ADMIN |
+| GET | `/platform/tenants/{id}/usage` · `/activity` | platform:* |
+| GET/POST/DELETE | `/platform/tenants/{id}/domains` · `/{domainId}` · `/{domainId}/verify` | SUPER_ADMIN, SUPPORT |
+| GET/PUT | `/platform/tenants/{id}/subscription` (change plan, cancel, extend trial/grace) | SUPER_ADMIN, BILLING |
+| GET/PUT/DELETE | `/platform/tenants/{id}/overrides/{featureKey}` | SUPER_ADMIN |
+| GET | `/platform/tenants/{id}/invoices` | SUPER_ADMIN, BILLING |
+| POST | `/platform/invoices/{id}/payments` (record manual payment) · `/void` | BILLING |
+| POST | `/platform/tenants/{id}/impersonation` → token · `DELETE /platform/impersonation/{sid}` | SUPPORT, SUPER_ADMIN |
+| GET/POST/PATCH | `/platform/plans` · `/{id}` · `/{id}/prices` | SUPER_ADMIN |
+| PUT | `/platform/plans/{id}/entitlements` (bulk matrix) | SUPER_ADMIN |
+| GET/POST/PATCH | `/platform/features` · `/{key}` | SUPER_ADMIN |
+| GET/PATCH | `/platform/settings` · `/platform/integrations/{provider}` · `/test` | SUPER_ADMIN |
+| GET/POST | `/platform/legal-documents` | SUPER_ADMIN |
+| GET/POST/PATCH | `/platform/users` · `/{id}` | SUPER_ADMIN |
+| GET | `/platform/audit-logs` | SUPER_ADMIN |
+| GET | `/internal/tls/ask?domain=` | Caddy only (network-restricted) |
+
+## 4. Public registration and tenant-public endpoints
+
+| Method | Path | Auth |
+| --- | --- | --- |
+| GET | `/public/plans` | public (marketing host) |
+| POST | `/public/registrations` · `/public/registrations/otp` | public |
+| GET | `/public/tenant` (branding, names, locales, contact, enabled public features) | public (tenant host) |
+| GET | `/public/catalog/tests?q=&category=` · `/tests/{slug}` · `/packages` · `/packages/{slug}` · `/categories` | public |
+| GET | `/public/branches` · `/public/coverage/zone-for?lat=&lng=` | public |
+| GET | `/public/availability?type=BRANCH|HOME&resourceId=&from=&days=` | public |
+| POST | `/public/booking/quote` (cart pricing, discounts, visit fee, preparation) | public |
+| POST | `/public/booking/otp` · `POST /public/booking` (Idempotency-Key) | public |
+| POST | `/public/track/otp` · `/public/track/verify` | public |
+| POST | `/public/report-links/{token}/otp` · `/verify` | public |
+| GET | `/public/verify/{code}` (report authenticity, no values) | public |
+| POST | `/webhooks/{provider}/{integrationId}` (WhatsApp status, payment callbacks) | signature-verified |
+
+## 5. Tenant administration
+
+| Method | Path | Auth |
+| --- | --- | --- |
+| GET/PATCH | `/tenant/profile` · `/tenant/branding` [F:white_label] · `/tenant/settings` | staff:settings.manage / settings.branding |
+| POST | `/tenant/branding/logo` · `/favicon` · `/report-header` (upload) | staff:settings.branding |
+| GET/POST/DELETE | `/tenant/domains` · `/{id}` · `/{id}/verify` [F:custom_domain] | staff:settings.domains |
+| GET | `/tenant/subscription` · `/usage` · `/invoices` · `/invoices/{id}/pdf` | owner, staff:billing.manage |
+| POST | `/tenant/subscription/change-plan` · `/cancel` · `/resume` · `/invoices/{id}/pay` | owner, staff:billing.manage |
+| GET/PATCH | `/tenant/support-access` · GET `/tenant/support-sessions` | owner |
+| GET/POST/PATCH | `/branches` · `/{id}` · `/{id}/hours` · `/{id}/closures` | staff:branches.* [limit.branches] |
+| GET/POST/PATCH | `/users` · `/{id}` · `/{id}/roles` · `/{id}/branches` · `/{id}/disable` · `/{id}/reset-mfa` | staff:employees.* [limit.users] |
+| POST | `/users/invitations` · `/users/invitations/{token}/accept` | staff:employees.create / public |
+| GET/POST/PATCH | `/employees` · `/{id}` | staff:employees.* |
+| GET/POST/PATCH/DELETE | `/roles` · `/{id}` · `/{id}/permissions`; GET `/permissions`; GET `/role-templates` | staff:roles.* |
+| GET/POST/DELETE | `/api-keys` [F:api_access] | staff:integrations.manage |
+
+## 6. Patients and doctors
+
+| Method | Path | Auth |
+| --- | --- | --- |
+| GET/POST | `/patients?q=` · `/patients/{id}` (PATCH) | staff:patients.read / create / update |
+| GET | `/patients/{id}/timeline` (appointments, orders, results, payments, home visits) | staff:patients.read |
+| GET/PUT | `/patients/{id}/medical-profile` | staff:patients.medical |
+| GET/POST | `/patients/{id}/notes` | staff:patients.notes.read / write |
+| GET/POST | `/patients/{id}/family` · DELETE `/patients/{id}/family/{patientId}` | staff:patients.update |
+| GET/POST | `/patients/{id}/consents` | staff:patients.consents |
+| POST | `/patients/{id}/merge` (duplicate merge, audited) | staff:patients.merge |
+| GET/POST | `/data-requests` · `/{id}/complete` · `/{id}/reject` | staff:privacy.manage |
+| GET/POST/PATCH | `/doctors` · `/{id}` · `/{id}/portal-access` | staff:doctors.* |
+| GET | `/doctors/{id}/referral-stats?from=&to=&branchId=&groupBy=month` | staff:doctors.stats |
+| GET/POST/PATCH | `/doctors/{id}/contracts` · `/contracts/{id}` · `/contracts/{id}/documents` · `/contracts/{id}/approve` · `/terminate` | staff:doctors.contracts.* |
+| GET/POST | `/contracts/{id}/service-payments` · `/service-payments/{id}/approve` | staff:finance.expenses.approve |
+
+## 7. Catalog
+
+| Method | Path | Auth |
+| --- | --- | --- |
+| GET/POST/PATCH | `/catalog/categories` · `/specimen-types` · `/container-types` · `/rejection-reasons` | staff:catalog.update |
+| GET/POST/PATCH | `/catalog/tests` · `/{id}` (If-Match) | read: staff:catalog.read; write: catalog.update; price fields: catalog.pricing |
+| GET | `/catalog/tests/{id}/price-history` | staff:catalog.pricing |
+| PUT | `/catalog/tests/{id}/branches` (availability, price overrides) | staff:catalog.pricing |
+| GET/POST/PATCH | `/catalog/tests/{id}/reference-ranges` · `/{rangeId}` (DRAFT) | staff:catalog.ranges.edit |
+| POST | `/catalog/reference-ranges/{rangeId}/approve` · `/retire` | staff:catalog.ranges.approve (MFA) |
+| GET/POST/PATCH | `/catalog/tests/{id}/options` | staff:catalog.update |
+| GET/POST/PATCH | `/catalog/packages` · `/{id}` | staff:catalog.update / catalog.pricing |
+| GET/POST/PATCH | `/catalog/discounts` · `/{id}` | staff:catalog.discounts |
+| POST | `/catalog/import` (CSV/XLSX, async job) · GET `/catalog/import/{jobId}` | staff:catalog.update |
+
+## 8. Appointments and home collection
+
+| Method | Path | Auth |
+| --- | --- | --- |
+| GET | `/appointments?from=&to=&branchId=&type=&status=` (calendar & list) | staff:appointments.view |
+| POST | `/appointments` (phone booking) · `/appointments/walk-in` | staff:appointments.create |
+| POST | `/appointments/{id}/confirm` · `/check-in` · `/reschedule` · `/cancel` · `/no-show` | staff:appointments.manage |
+| GET/PUT | `/capacity/rules?resource=` · `/capacity/usage?from=&to=` | staff:appointments.configure |
+| GET | `/reports/no-shows?from=&to=` | staff:analytics.view |
+| GET/POST/PATCH | `/coverage-zones` · `/{id}` · `/{id}/hours` [F:home_collection] | staff:homevisits.configure |
+| GET/POST/PATCH | `/collectors` · `/{id}` · `/{id}/zones` · `/{id}/shifts` | staff:homevisits.configure |
+| GET | `/home-visits?date=&status=&zoneId=` (dispatch board) | staff:homevisits.dispatch |
+| POST | `/home-visits/{id}/assign` · `/reassign` · `/cancel` | staff:homevisits.dispatch |
+| GET | `/collector/tasks?date=` · `/collector/tasks/{id}` | collector (own tasks only) |
+| POST | `/collector/tasks/{id}/accept` · `/en-route` · `/arrived` · `/collected` · `/delivered` · `/failed` | collector |
+| POST | `/collector/location` (throttled GPS ping) | collector |
+| POST | `/collector/tasks/{id}/specimens` (scan barcode → register collection) | collector |
+
+## 9. Orders and LIMS
+
+| Method | Path | Auth |
+| --- | --- | --- |
+| GET/POST | `/orders` · GET `/orders/{id}` [limit.orders_monthly] | staff:orders.read / create |
+| POST | `/orders/{id}/items` · DELETE `/orders/{id}/items/{itemId}` · POST `/orders/{id}/cancel` | staff:orders.update / cancel |
+| POST | `/orders/{id}/specimens/generate` (from items & specimen rules) | staff:specimens.labels |
+| GET | `/specimens?status=&branchId=&barcode=` · `/specimens/{id}` · `/specimens/{id}/events` | staff:specimens.read |
+| GET | `/specimens/{id}/label?format=zpl|pdf` · POST `/specimens/labels/batch` | staff:specimens.labels |
+| POST | `/specimens/{id}/collect` · `/receive` (scan) · `/reject` · `/request-recollection` · `/aliquot` · `/store` · `/send-out` · `/dispose` | staff:specimens.* |
+| GET | `/lab/worklists?section=&instrumentId=&status=` | staff:lab.process |
+| GET | `/results?status=&branchId=&testId=&critical=` | staff:results.read |
+| PUT | `/results/{id}` (value, unit, comment; If-Match) · POST `/results/bulk` | staff:results.enter |
+| POST | `/results/{id}/critical-notification` (who was called, when) | staff:results.enter |
+| POST | `/results/{id}/technical-review` (approve/return) | staff:results.review |
+| POST | `/results/{id}/approve` · `/orders/{id}/release` (approve + release all approved) | staff:results.approve (MFA) |
+| POST | `/results/{id}/amend` (after release: reason → new version → amended report) | staff:results.amend (MFA) |
+| GET | `/results/{id}/versions` · `/results/{id}/approvals` | staff:results.read |
+| GET | `/orders/{id}/reports` · `/reports/{id}/pdf` | staff:reports.read |
+| POST | `/reports/{id}/resend` · `/reports/{id}/revoke` | staff:reports.manage |
+| GET/POST/PATCH | `/instruments` · `/{id}` · `/{id}/mappings` [F:instrument_integration] | staff:lab.instruments |
+| POST | `/instrument-gateway/results` (ASTM/HL7/CSV payload) | key:instrument.results |
+
+## 10. Patient portal (patient token)
+
+| Method | Path |
+| --- | --- |
+| GET/PATCH | `/me/patient` (account, locale) · GET `/me/family` · POST/PATCH/DELETE `/me/family/{patientId}` |
+| GET | `/me/appointments` · `/me/appointments/{id}` · POST `/me/appointments/{id}/reschedule` · `/cancel` |
+| GET | `/me/home-visits/{id}` (status + collector location while EN_ROUTE) |
+| GET | `/me/results?patientId=` · `/me/results/{id}` · `/me/reports/{id}/pdf` · POST `/me/reports/{id}/send` |
+| GET | `/me/trends?patientId=&testId=` (per test and unit) |
+| GET | `/me/invoices` · `/me/invoices/{id}` · POST `/me/invoices/{id}/pay` |
+| GET/PUT | `/me/consents` · POST `/me/doctor-access` (grant) · DELETE `/me/doctor-access/{id}` (revoke) |
+| GET | `/me/data-export` · POST `/me/erasure-request` |
+| GET/PATCH | `/me/notifications` · POST `/me/push-devices` |
+
+## 11. Doctor portal (doctor token)
+
+| Method | Path |
+| --- | --- |
+| GET/PATCH | `/doctor/me` |
+| GET/POST | `/doctor/requests` (electronic lab request → order in REGISTERED/AWAITING_COLLECTION) |
+| GET | `/doctor/patients` (with active consent) · `/doctor/patients/{id}/results` (released only, audited) |
+| GET | `/doctor/referral-stats?from=&to=&groupBy=month` |
+| GET | `/doctor/contracts` |
+
+## 12. Finance
+
+| Method | Path | Auth |
+| --- | --- | --- |
+| GET/POST | `/invoices` · `/invoices/{id}` · POST `/invoices/{id}/issue` · `/void` | staff:finance.invoices.* |
+| GET | `/invoices/{id}/pdf` · `/receipts/{paymentId}/pdf` | staff:finance.invoices.read |
+| POST | `/invoices/{id}/payments` (Idempotency-Key) · POST `/payments/online/init` | staff:finance.payments.create |
+| POST | `/payments/{id}/refunds` · `/refunds/{id}/approve` · `/reject` | create: finance.refunds.request; approve: finance.refunds.approve (MFA) |
+| POST | `/cash-sessions/open` · `/{id}/close` · `/{id}/reconcile`; GET `/cash-sessions?branchId=` | staff:finance.cash |
+| GET | `/finance/balances` · `/finance/daily-closing?date=&branchId=` | staff:finance.view |
+| GET/POST/PATCH | `/expenses` · `/{id}` · `/{id}/submit` · `/approve` · `/reject` · `/pay`; `/expense-categories` | staff:finance.expenses.* |
+| GET/POST | `/suppliers/{id}/payments` | staff:finance.suppliers |
+
+## 13. Inventory [F:inventory]
+
+| Method | Path | Auth |
+| --- | --- | --- |
+| GET/POST/PATCH | `/inventory/items` · `/{id}` · `/warehouses` · `/{id}` | staff:inventory.manage |
+| GET | `/inventory/stock?warehouseId=&lowStock=true` · `/inventory/batches?expiringWithinDays=` | staff:inventory.view |
+| POST | `/inventory/movements` (issue, adjust, waste) · `/inventory/transfers` | staff:inventory.move |
+| GET | `/inventory/movements?itemId=&from=&to=` | staff:inventory.view |
+| GET/POST/PATCH | `/purchase-orders` · `/{id}` · `/{id}/submit` · `/approve` · `/receive` · `/cancel` | staff:inventory.purchase |
+| GET/POST/PATCH | `/suppliers` · `/{id}` | staff:inventory.suppliers |
+
+## 14. Notifications, integrations, analytics, audit, files
+
+| Method | Path | Auth |
+| --- | --- | --- |
+| GET/PUT | `/notification-templates` · `/{key}/{channel}/{locale}` | staff:notifications.manage |
+| GET | `/notifications?status=&channel=&from=` (delivery log) | staff:notifications.view |
+| GET/PUT/DELETE | `/integrations` · `/{provider}` · POST `/{provider}/test` | staff:integrations.manage (MFA) |
+| GET | `/analytics/overview?branchId=&from=&to=` | staff:dashboard.view |
+| GET | `/analytics/operational` (TAT, rejections, workload) · `/financial` · `/commercial` · `/referrals` | staff:analytics.view [F:advanced_analytics for advanced series] |
+| GET | `/analytics/export?type=&format=csv` | staff:analytics.export |
+| GET | `/audit-logs?entityType=&entityId=&actorId=&action=&from=&to=` · `/audit-logs/export` | staff:audit.view / audit.export |
+| POST | `/files` (validated upload) · GET `/files/{id}` (authorised, streamed, decrypted) | per purpose |
+
+## 15. WebSocket
+
+Namespace `/realtime` on the tenant host, authenticated with the same session/token. Events listed in
+`06-backend-modules.md` §5.

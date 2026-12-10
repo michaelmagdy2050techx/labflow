@@ -1,0 +1,2788 @@
+// =============================================================================
+// LabFlow — multi-tenant laboratory SaaS
+//
+// Conventions
+// - Primary keys: UUID v7 (time-ordered, index friendly).
+// - Every tenant-owned model has `tenantId` and `@@unique([tenantId, id])`.
+// - Every relation between tenant-owned models is COMPOSITE: (tenantId, xId) → (tenantId, id),
+//   so PostgreSQL rejects any cross-tenant reference. RLS policies are added in SQL migrations.
+// - Money: Decimal(14,2) + ISO currency. Never floats.
+// - Quantities (stock): Decimal(14,3). Lab values: Decimal(18,6).
+// - No PHI in Notification payloads, logs or audit metadata beyond identifiers.
+// =============================================================================
+
+generator client {
+  provider            = "prisma-client"
+  output              = "../apps/api/src/generated/prisma"
+  moduleFormat        = "esm"
+  importFileExtension = "js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// =============================================================================
+// ENUMS
+// =============================================================================
+
+enum PlatformRole {
+  SUPER_ADMIN
+  SUPPORT
+  BILLING
+  READ_ONLY
+}
+
+enum TenantStatus {
+  PENDING_APPROVAL
+  REJECTED
+  TRIAL
+  ACTIVE
+  PAST_DUE
+  SUSPENDED
+  CANCELLED
+  PENDING_DELETION
+}
+
+enum DomainType {
+  SUBDOMAIN
+  CUSTOM
+}
+
+enum DomainStatus {
+  PENDING_VERIFICATION
+  VERIFIED
+  FAILED
+  DISABLED
+}
+
+enum BillingInterval {
+  MONTHLY
+  ANNUAL
+}
+
+enum FeatureType {
+  BOOLEAN
+  LIMIT
+}
+
+enum SubscriptionStatus {
+  TRIALING
+  ACTIVE
+  PAST_DUE
+  GRACE
+  SUSPENDED
+  CANCELLED
+  EXPIRED
+}
+
+enum SubscriptionInvoiceStatus {
+  DRAFT
+  OPEN
+  PAID
+  VOID
+  UNCOLLECTIBLE
+}
+
+enum PaymentStatus {
+  PENDING
+  SUCCEEDED
+  FAILED
+  REFUNDED
+  PARTIALLY_REFUNDED
+  CANCELLED
+}
+
+enum UsageMetric {
+  ORDERS
+  API_CALLS
+  STORAGE_BYTES
+  SMS_SENT
+  WHATSAPP_SENT
+}
+
+enum SubjectType {
+  PLATFORM_USER
+  STAFF
+  PATIENT
+  DOCTOR
+}
+
+enum ActorType {
+  PLATFORM_USER
+  STAFF
+  PATIENT
+  DOCTOR
+  SYSTEM
+  INTEGRATION
+  ANONYMOUS
+}
+
+enum OtpPurpose {
+  LOGIN
+  REGISTRATION
+  BOOKING_VERIFY
+  RESULT_ACCESS
+  MFA
+  PASSWORD_RESET
+}
+
+enum MessageChannel {
+  IN_APP
+  EMAIL
+  SMS
+  WHATSAPP
+  PUSH
+}
+
+enum NotificationStatus {
+  QUEUED
+  SENT
+  DELIVERED
+  READ
+  FAILED
+  CANCELLED
+}
+
+enum IntegrationProvider {
+  WHATSAPP_META
+  SMS_GENERIC_HTTP
+  SMS_VICTORYLINK
+  EMAIL_SMTP
+  EMAIL_SES
+  FCM
+  GOOGLE_MAPS
+  PAYMENT_PAYMOB
+  PAYMENT_FAWRY
+  PAYMENT_STRIPE
+  ANALYZER_GATEWAY
+}
+
+enum IntegrationStatus {
+  NOT_CONFIGURED
+  ACTIVE
+  ERROR
+  DISABLED
+}
+
+enum Sex {
+  MALE
+  FEMALE
+}
+
+enum FamilyRelation {
+  SELF
+  SPOUSE
+  CHILD
+  PARENT
+  SIBLING
+  GUARDIAN
+  OTHER
+}
+
+enum ConsentType {
+  DATA_PROCESSING
+  MARKETING_MESSAGES
+  DOCTOR_ACCESS
+  RESEARCH_ANONYMIZED
+}
+
+enum ContractStatus {
+  DRAFT
+  ACTIVE
+  EXPIRED
+  TERMINATED
+}
+
+enum ContractType {
+  CONSULTING_SERVICES
+  QUALITY_ADVISORY
+  TRAINING_SERVICES
+  OTHER_DOCUMENTED_SERVICES
+}
+
+enum ResultType {
+  NUMERIC
+  TEXT
+  OPTION
+  CALCULATED
+}
+
+enum RangeStatus {
+  DRAFT
+  APPROVED
+  RETIRED
+}
+
+enum PackageType {
+  PACKAGE
+  PANEL
+  PROFILE
+}
+
+enum DiscountType {
+  PERCENT
+  FIXED
+}
+
+enum AppointmentType {
+  BRANCH_VISIT
+  HOME_COLLECTION
+  WALK_IN
+}
+
+enum AppointmentStatus {
+  REQUESTED
+  CONFIRMED
+  CHECKED_IN
+  COMPLETED
+  CANCELLED
+  NO_SHOW
+}
+
+enum BookingSource {
+  ONLINE
+  PATIENT_APP
+  PHONE
+  WALK_IN
+  DOCTOR_PORTAL
+}
+
+enum OrderStatus {
+  DRAFT
+  REGISTERED
+  AWAITING_COLLECTION
+  COLLECTED
+  IN_PROGRESS
+  PARTIALLY_RELEASED
+  RELEASED
+  CANCELLED
+}
+
+enum OrderPriority {
+  ROUTINE
+  URGENT
+  STAT
+}
+
+enum OrderItemStatus {
+  PENDING
+  COLLECTED
+  IN_PROGRESS
+  RESULTED
+  RELEASED
+  CANCELLED
+}
+
+enum SpecimenStatus {
+  PENDING_COLLECTION
+  COLLECTED
+  IN_TRANSIT
+  RECEIVED
+  REJECTED
+  IN_PROCESS
+  STORED
+  SENT_OUT
+  DISPOSED
+}
+
+enum SpecimenEventType {
+  LABEL_PRINTED
+  COLLECTED
+  HANDED_TO_COURIER
+  RECEIVED
+  REJECTED
+  RECOLLECTION_REQUESTED
+  ALIQUOTED
+  PROCESSING_STARTED
+  STORED
+  SENT_OUT
+  DISPOSED
+  LOCATION_CHANGED
+}
+
+enum ResultStatus {
+  PENDING
+  ENTERED
+  TECHNICALLY_REVIEWED
+  APPROVED
+  RELEASED
+  AMENDED
+  CANCELLED
+}
+
+enum ResultFlag {
+  NORMAL
+  LOW
+  HIGH
+  CRITICAL_LOW
+  CRITICAL_HIGH
+  ABNORMAL
+}
+
+enum ResultSource {
+  MANUAL
+  INSTRUMENT
+  IMPORT
+  CALCULATED
+  OUTSOURCED
+}
+
+enum ApprovalStage {
+  TECHNICAL_REVIEW
+  AUTHORIZED_APPROVAL
+}
+
+enum ApprovalDecision {
+  APPROVED
+  RETURNED
+}
+
+enum ReportStatus {
+  DRAFT
+  FINAL
+  AMENDED
+  REVOKED
+}
+
+enum HomeVisitStatus {
+  REQUESTED
+  ASSIGNED
+  ACCEPTED
+  EN_ROUTE
+  ARRIVED
+  COLLECTED
+  DELIVERED_TO_LAB
+  CANCELLED
+  FAILED
+}
+
+enum InvoiceStatus {
+  DRAFT
+  ISSUED
+  PARTIALLY_PAID
+  PAID
+  VOID
+  REFUNDED
+}
+
+enum PaymentMethod {
+  CASH
+  CARD
+  MOBILE_WALLET
+  BANK_TRANSFER
+  ONLINE_GATEWAY
+  INSTAPAY
+}
+
+enum RefundStatus {
+  REQUESTED
+  APPROVED
+  REJECTED
+  PROCESSED
+}
+
+enum CashSessionStatus {
+  OPEN
+  CLOSED
+  RECONCILED
+}
+
+enum ExpenseStatus {
+  DRAFT
+  SUBMITTED
+  APPROVED
+  REJECTED
+  PAID
+}
+
+enum InventoryCategory {
+  REAGENT
+  COLLECTION_TUBE
+  MEDICAL_SUPPLY
+  PPE
+  CONSUMABLE
+  CONTROL_MATERIAL
+  OTHER
+}
+
+enum StockMovementType {
+  RECEIPT
+  ISSUE
+  TRANSFER_OUT
+  TRANSFER_IN
+  ADJUSTMENT_PLUS
+  ADJUSTMENT_MINUS
+  WASTE
+  EXPIRED
+  RETURN_TO_SUPPLIER
+}
+
+enum PurchaseOrderStatus {
+  DRAFT
+  SUBMITTED
+  APPROVED
+  PARTIALLY_RECEIVED
+  RECEIVED
+  CANCELLED
+}
+
+enum InstrumentProtocol {
+  ASTM
+  HL7_V2
+  CSV_FILE
+  VENDOR_API
+}
+
+enum DataRequestType {
+  EXPORT
+  ERASURE
+}
+
+enum DataRequestStatus {
+  PENDING
+  IN_PROGRESS
+  COMPLETED
+  REJECTED
+}
+
+enum FilePurpose {
+  TENANT_LOGO
+  TENANT_FAVICON
+  REPORT_HEADER
+  RESULT_REPORT
+  RESULT_ATTACHMENT
+  DOCTOR_CONTRACT
+  EXPENSE_RECEIPT
+  DOCTOR_SERVICE_INVOICE
+  PATIENT_DOCUMENT
+  DATA_EXPORT
+  PLATFORM_ASSET
+}
+
+// =============================================================================
+// PLATFORM (no tenantId) — owned by the SaaS operator
+// =============================================================================
+
+model PlatformUser {
+  id           String       @id @default(uuid(7)) @db.Uuid
+  email        String       @unique
+  passwordHash String
+  fullName     String
+  role         PlatformRole
+  mfaSecretEnc String?
+  mfaEnabled   Boolean      @default(false)
+  isActive     Boolean      @default(true)
+  lastLoginAt  DateTime?
+  createdAt    DateTime     @default(now())
+  updatedAt    DateTime     @updatedAt
+
+  auditLogs        PlatformAuditLog[]
+  impersonations   ImpersonationSession[]      @relation("ImpersonationBy")
+  approvedTenants  Tenant[]                    @relation("TenantApprovedBy")
+  grantedOverrides TenantEntitlementOverride[]
+}
+
+model PlatformSetting {
+  key       String   @id
+  value     Json
+  updatedAt DateTime @updatedAt
+}
+
+/// Platform-level provider credentials (platform emails, subscription billing gateway).
+model PlatformIntegration {
+  id              String              @id @default(uuid(7)) @db.Uuid
+  provider        IntegrationProvider @unique
+  configEncrypted String
+  status          IntegrationStatus   @default(NOT_CONFIGURED)
+  lastTestedAt    DateTime?
+  lastError       String?
+  updatedAt       DateTime            @updatedAt
+}
+
+/// Terms / privacy policy. tenantId null = platform document; otherwise the lab's own patient-facing policy.
+model LegalDocument {
+  id          String    @id @default(uuid(7)) @db.Uuid
+  tenantId    String?   @db.Uuid
+  type        String // TERMS | PRIVACY | DPA
+  locale      String
+  version     String
+  content     String
+  publishedAt DateTime?
+  createdAt   DateTime  @default(now())
+
+  tenant Tenant? @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, type, locale, version])
+}
+
+model PlatformAuditLog {
+  id             String   @id @default(uuid(7)) @db.Uuid
+  platformUserId String?  @db.Uuid
+  action         String
+  targetTenantId String?  @db.Uuid
+  entityType     String?
+  entityId       String?
+  ip             String?
+  userAgent      String?
+  metadata       Json?
+  at             DateTime @default(now())
+
+  platformUser PlatformUser? @relation(fields: [platformUserId], references: [id], onDelete: SetNull)
+
+  @@index([targetTenantId, at])
+  @@index([at])
+}
+
+/// Catalog of every permission key the product knows (seeded from code, read-only at runtime).
+model Permission {
+  key           String  @id // e.g. "results.approve"
+  module        String
+  descriptionAr String
+  descriptionEn String
+  isSensitive   Boolean @default(false) // requires MFA
+
+  rolePermissions RolePermission[]
+}
+
+// -----------------------------------------------------------------------------
+// Plans, features and entitlements
+// -----------------------------------------------------------------------------
+
+model SubscriptionPlan {
+  id            String   @id @default(uuid(7)) @db.Uuid
+  code          String   @unique // STARTER, PROFESSIONAL, BUSINESS, ENTERPRISE, …
+  nameAr        String
+  nameEn        String
+  descriptionAr String?
+  descriptionEn String?
+  trialDays     Int      @default(14)
+  isPublic      Boolean  @default(true)
+  isActive      Boolean  @default(true)
+  sortOrder     Int      @default(0)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  prices                 PlanPrice[]
+  entitlements           PlanEntitlement[]
+  subscriptions          Subscription[]    @relation("SubscriptionPlan")
+  scheduledSubscriptions Subscription[]    @relation("SubscriptionScheduledPlan")
+}
+
+model PlanPrice {
+  id        String          @id @default(uuid(7)) @db.Uuid
+  planId    String          @db.Uuid
+  interval  BillingInterval
+  currency  String          @db.Char(3)
+  amount    Decimal         @db.Decimal(14, 2)
+  isActive  Boolean         @default(true)
+  createdAt DateTime        @default(now())
+
+  plan          SubscriptionPlan @relation(fields: [planId], references: [id], onDelete: Cascade)
+  subscriptions Subscription[]
+
+  @@unique([planId, interval, currency, isActive])
+}
+
+/// Every feature/limit the product can gate. Keys are referenced in code (e.g. "module.inventory", "limit.branches").
+model Feature {
+  key           String      @id
+  type          FeatureType
+  category      String
+  nameAr        String
+  nameEn        String
+  descriptionAr String?
+  descriptionEn String?
+  unit          String? // e.g. "branches", "orders/month", "GB"
+
+  planEntitlements PlanEntitlement[]
+  overrides        TenantEntitlementOverride[]
+}
+
+model PlanEntitlement {
+  planId     String  @db.Uuid
+  featureKey String
+  enabled    Boolean @default(false)
+  /// For LIMIT features. null = unlimited.
+  limitValue BigInt?
+
+  plan    SubscriptionPlan @relation(fields: [planId], references: [id], onDelete: Cascade)
+  feature Feature          @relation(fields: [featureKey], references: [key], onDelete: Cascade)
+
+  @@id([planId, featureKey])
+}
+
+// =============================================================================
+// TENANT ROOT (platform-managed records about a tenant)
+// =============================================================================
+
+model Tenant {
+  id                  String       @id @default(uuid(7)) @db.Uuid
+  slug                String       @unique // subdomain label
+  status              TenantStatus @default(PENDING_APPROVAL)
+  legalName           String
+  nameAr              String
+  nameEn              String
+  country             String       @default("EG") @db.Char(2)
+  defaultLocale       String       @default("ar")
+  timezone            String       @default("Africa/Cairo")
+  currency            String       @default("EGP") @db.Char(3)
+  contactEmail        String
+  contactPhone        String
+  taxNumber           String?
+  commercialRegNo     String?
+  allowSupportAccess  Boolean      @default(false)
+  dataLocation        String       @default("shared") // reserved: dedicated database routing
+  approvedAt          DateTime?
+  approvedById        String?      @db.Uuid
+  rejectionReason     String?
+  suspendedAt         DateTime?
+  suspensionReason    String?
+  deletionRequestedAt DateTime?
+  deletionScheduledAt DateTime?
+  createdAt           DateTime     @default(now())
+  updatedAt           DateTime     @updatedAt
+
+  approvedBy                 PlatformUser?               @relation("TenantApprovedBy", fields: [approvedById], references: [id], onDelete: SetNull)
+  legalDocuments             LegalDocument[]
+  tenantDomains              TenantDomain[]
+  tenantBrandings            TenantBranding[]
+  subscriptions              Subscription[]
+  tenantEntitlementOverrides TenantEntitlementOverride[]
+  subscriptionInvoices       SubscriptionInvoice[]
+  subscriptionPayments       SubscriptionPayment[]
+  usageCounters              UsageCounter[]
+  impersonationSessions      ImpersonationSession[]
+  authSessions               AuthSession[]
+  otpChallenges              OtpChallenge[]
+  storedFiles                StoredFile[]
+  tenantSettings             TenantSetting[]
+  tenantSequences            TenantSequence[]
+  branches                   Branch[]
+  branchWorkingHours         BranchWorkingHours[]
+  branchClosures             BranchClosure[]
+  capacityUsages             CapacityUsage[]
+  users                      User[]
+  employees                  Employee[]
+  roles                      Role[]
+  rolePermissions            RolePermission[]
+  userRoles                  UserRole[]
+  userBranches               UserBranch[]
+  apiKeys                    ApiKey[]
+  patientAccounts            PatientAccount[]
+  patients                   Patient[]
+  familyLinks                FamilyLink[]
+  patientMedicalProfiles     PatientMedicalProfile[]
+  patientNotes               PatientNote[]
+  patientConsents            PatientConsent[]
+  dataSubjectRequests        DataSubjectRequest[]
+  doctors                    Doctor[]
+  doctorContracts            DoctorContract[]
+  doctorContractDocuments    DoctorContractDocument[]
+  doctorServicePayments      DoctorServicePayment[]
+  doctorPatientAccesses      DoctorPatientAccess[]
+  testCategories             TestCategory[]
+  specimenTypes              SpecimenType[]
+  containerTypes             ContainerType[]
+  tests                      Test[]
+  testReferenceRanges        TestReferenceRange[]
+  testOptions                TestOption[]
+  testBranchAvailabilities   TestBranchAvailability[]
+  priceHistories             PriceHistory[]
+  testPackages               TestPackage[]
+  testPackageItems           TestPackageItem[]
+  discounts                  Discount[]
+  coverageZones              CoverageZone[]
+  zoneWorkingHours           ZoneWorkingHours[]
+  collectorProfiles          CollectorProfile[]
+  collectorZones             CollectorZone[]
+  collectorShifts            CollectorShift[]
+  appointments               Appointment[]
+  orders                     Order[]
+  orderItems                 OrderItem[]
+  homeVisits                 HomeVisit[]
+  homeVisitEvents            HomeVisitEvent[]
+  rejectionReasons           RejectionReason[]
+  storageLocations           StorageLocation[]
+  specimens                  Specimen[]
+  specimenEvents             SpecimenEvent[]
+  instruments                Instrument[]
+  instrumentTestMappings     InstrumentTestMapping[]
+  results                    Result[]
+  resultVersions             ResultVersion[]
+  resultApprovals            ResultApproval[]
+  reports                    Report[]
+  reportAccessLinks          ReportAccessLink[]
+  invoices                   Invoice[]
+  invoiceLines               InvoiceLine[]
+  cashSessions               CashSession[]
+  payments                   Payment[]
+  refunds                    Refund[]
+  expenseCategories          ExpenseCategory[]
+  expenses                   Expense[]
+  suppliers                  Supplier[]
+  supplierPayments           SupplierPayment[]
+  warehouses                 Warehouse[]
+  inventoryItems             InventoryItem[]
+  inventoryBatches           InventoryBatch[]
+  inventoryMovements         InventoryMovement[]
+  purchaseOrders             PurchaseOrder[]
+  purchaseOrderLines         PurchaseOrderLine[]
+  notificationTemplates      NotificationTemplate[]
+  notifications              Notification[]
+  pushDevices                PushDevice[]
+  tenantIntegrations         TenantIntegration[]
+  auditLogs                  AuditLog[]
+
+  @@index([status])
+}
+
+model TenantDomain {
+  id                String       @id @default(uuid(7)) @db.Uuid
+  tenantId          String       @db.Uuid
+  hostname          String       @unique
+  type              DomainType
+  status            DomainStatus @default(PENDING_VERIFICATION)
+  isPrimary         Boolean      @default(false)
+  verificationToken String?
+  verifiedAt        DateTime?
+  lastCheckedAt     DateTime?
+  lastError         String?
+  createdAt         DateTime     @default(now())
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId])
+}
+
+model TenantBranding {
+  tenantId           String   @id @db.Uuid
+  logoFileId         String?  @db.Uuid
+  faviconFileId      String?  @db.Uuid
+  reportHeaderFileId String?  @db.Uuid
+  primaryColor       String   @default("#1E5EFF")
+  secondaryColor     String   @default("#0F172A")
+  accentColor        String   @default("#E11D48")
+  reportFooterAr     String?
+  reportFooterEn     String?
+  emailFromName      String?
+  showPoweredBy      Boolean  @default(true)
+  updatedAt          DateTime @updatedAt
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+}
+
+model Subscription {
+  id                 String             @id @default(uuid(7)) @db.Uuid
+  tenantId           String             @db.Uuid
+  planId             String             @db.Uuid
+  priceId            String?            @db.Uuid
+  status             SubscriptionStatus
+  interval           BillingInterval
+  currentPeriodStart DateTime
+  currentPeriodEnd   DateTime
+  trialEndsAt        DateTime?
+  graceEndsAt        DateTime?
+  cancelAtPeriodEnd  Boolean            @default(false)
+  cancelledAt        DateTime?
+  scheduledPlanId    String?            @db.Uuid // downgrade applied at period end
+  createdAt          DateTime           @default(now())
+  updatedAt          DateTime           @updatedAt
+
+  tenant        Tenant                @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  plan          SubscriptionPlan      @relation("SubscriptionPlan", fields: [planId], references: [id])
+  scheduledPlan SubscriptionPlan?     @relation("SubscriptionScheduledPlan", fields: [scheduledPlanId], references: [id], onDelete: SetNull)
+  price         PlanPrice?            @relation(fields: [priceId], references: [id], onDelete: SetNull)
+  invoices      SubscriptionInvoice[]
+
+  @@index([tenantId, status])
+  @@index([status, currentPeriodEnd])
+}
+
+model TenantEntitlementOverride {
+  id          String    @id @default(uuid(7)) @db.Uuid
+  tenantId    String    @db.Uuid
+  featureKey  String
+  enabled     Boolean
+  limitValue  BigInt?
+  reason      String
+  expiresAt   DateTime?
+  grantedById String?   @db.Uuid
+  createdAt   DateTime  @default(now())
+
+  tenant    Tenant        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  feature   Feature       @relation(fields: [featureKey], references: [key], onDelete: Cascade)
+  grantedBy PlatformUser? @relation(fields: [grantedById], references: [id], onDelete: SetNull)
+
+  @@unique([tenantId, featureKey])
+}
+
+model SubscriptionInvoice {
+  id             String                    @id @default(uuid(7)) @db.Uuid
+  tenantId       String                    @db.Uuid
+  subscriptionId String?                   @db.Uuid
+  number         String                    @unique // platform-wide sequence, e.g. LF-2026-000123
+  status         SubscriptionInvoiceStatus @default(DRAFT)
+  currency       String                    @db.Char(3)
+  subtotal       Decimal                   @db.Decimal(14, 2)
+  taxTotal       Decimal                   @default(0) @db.Decimal(14, 2)
+  total          Decimal                   @db.Decimal(14, 2)
+  amountPaid     Decimal                   @default(0) @db.Decimal(14, 2)
+  periodStart    DateTime?
+  periodEnd      DateTime?
+  issuedAt       DateTime?
+  dueAt          DateTime?
+  paidAt         DateTime?
+  lines          Json // [{description, quantity, unitAmount, amount}]
+  createdAt      DateTime                  @default(now())
+
+  tenant       Tenant                @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  subscription Subscription?         @relation(fields: [subscriptionId], references: [id], onDelete: SetNull)
+  payments     SubscriptionPayment[]
+
+  @@index([tenantId, status])
+}
+
+model SubscriptionPayment {
+  id           String        @id @default(uuid(7)) @db.Uuid
+  tenantId     String        @db.Uuid
+  invoiceId    String        @db.Uuid
+  provider     String // MANUAL_TRANSFER | PAYMOB | FAWRY | STRIPE
+  providerRef  String?
+  amount       Decimal       @db.Decimal(14, 2)
+  currency     String        @db.Char(3)
+  status       PaymentStatus
+  paidAt       DateTime?
+  recordedById String?       @db.Uuid
+  raw          Json?
+  createdAt    DateTime      @default(now())
+
+  tenant  Tenant              @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  invoice SubscriptionInvoice @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
+
+  @@unique([provider, providerRef])
+}
+
+model UsageCounter {
+  tenantId  String      @db.Uuid
+  metric    UsageMetric
+  period    String // "2026-12" for monthly metrics, "current" for gauges like storage
+  value     BigInt      @default(0)
+  updatedAt DateTime    @updatedAt
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@id([tenantId, metric, period])
+}
+
+model ImpersonationSession {
+  id                String    @id @default(uuid(7)) @db.Uuid
+  tenantId          String    @db.Uuid
+  platformUserId    String    @db.Uuid
+  reason            String
+  ticketRef         String?
+  readOnly          Boolean   @default(true)
+  approvedByStaffId String?   @db.Uuid // tenant owner approval when support access is off
+  startedAt         DateTime  @default(now())
+  expiresAt         DateTime
+  endedAt           DateTime?
+
+  tenant       Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  platformUser PlatformUser @relation("ImpersonationBy", fields: [platformUserId], references: [id])
+
+  @@index([tenantId, startedAt])
+}
+
+// =============================================================================
+// SHARED INFRASTRUCTURE (tenantId nullable only where platform also uses it)
+// =============================================================================
+
+model AuthSession {
+  id               String      @id @default(uuid(7)) @db.Uuid
+  tenantId         String?     @db.Uuid // null for platform users
+  subjectType      SubjectType
+  subjectId        String      @db.Uuid
+  refreshTokenHash String      @unique
+  impersonationId  String?     @db.Uuid
+  mfaVerifiedAt    DateTime?
+  expiresAt        DateTime
+  revokedAt        DateTime?
+  replacedById     String?     @db.Uuid
+  ip               String?
+  userAgent        String?
+  deviceName       String?
+  createdAt        DateTime    @default(now())
+
+  tenant Tenant? @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, subjectType, subjectId])
+}
+
+model OtpChallenge {
+  id         String         @id @default(uuid(7)) @db.Uuid
+  tenantId   String?        @db.Uuid
+  target     String // E.164 phone, email or subject id
+  purpose    OtpPurpose
+  channel    MessageChannel
+  codeHash   String
+  attempts   Int            @default(0)
+  context    Json?
+  expiresAt  DateTime
+  consumedAt DateTime?
+  ip         String?
+  createdAt  DateTime       @default(now())
+
+  tenant Tenant? @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, target, purpose, createdAt])
+}
+
+/// Encrypted object in S3-compatible storage. Platform assets have tenantId = null.
+model StoredFile {
+  id             String      @id @default(uuid(7)) @db.Uuid
+  tenantId       String?     @db.Uuid
+  purpose        FilePurpose
+  bucket         String
+  key            String      @unique
+  fileName       String
+  mime           String
+  sizeBytes      BigInt
+  sha256         String
+  encIv          String
+  encTag         String
+  keyVersion     Int         @default(1)
+  uploadedByType ActorType
+  uploadedById   String?     @db.Uuid
+  createdAt      DateTime    @default(now())
+  deletedAt      DateTime?
+
+  tenant                  Tenant?                  @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  doctorContractDocuments DoctorContractDocument[]
+  doctorServicePayments   DoctorServicePayment[]
+  reports                 Report[]
+  expenses                Expense[]
+
+  @@unique([tenantId, id])
+  @@index([tenantId, purpose])
+}
+
+// =============================================================================
+// TENANT: ORGANISATION, USERS, RBAC
+// =============================================================================
+
+model TenantSetting {
+  tenantId  String   @db.Uuid
+  key       String
+  value     Json
+  updatedAt DateTime @updatedAt
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@id([tenantId, key])
+}
+
+/// Independent numbering per tenant: patient no., order no., invoice no., specimen barcode …
+model TenantSequence {
+  tenantId String @db.Uuid
+  scope    String // PATIENT | ORDER | INVOICE | SPECIMEN | APPOINTMENT | HOME_VISIT | PAYMENT | PO | EXPENSE
+  period   String // "all" or "2026"
+  value    BigInt @default(0)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@id([tenantId, scope, period])
+}
+
+model Branch {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  tenantId  String   @db.Uuid
+  code      String
+  nameAr    String
+  nameEn    String
+  addressAr String
+  addressEn String?
+  phone     String?
+  email     String?
+  latitude  Decimal? @db.Decimal(9, 6)
+  longitude Decimal? @db.Decimal(9, 6)
+  timezone  String?
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+
+  specimensCollectedHere   Specimen[]               @relation("SpecimenCollectedAtBranch")
+  specimensReceivedHere    Specimen[]               @relation("SpecimenReceivedAtBranch")
+  branchWorkingHours       BranchWorkingHours[]
+  branchClosures           BranchClosure[]
+  userRoles                UserRole[]
+  userBranches             UserBranch[]
+  patients                 Patient[]
+  testBranchAvailabilities TestBranchAvailability[]
+  coverageZones            CoverageZone[]
+  appointments             Appointment[]
+  orders                   Order[]
+  homeVisits               HomeVisit[]
+  storageLocations         StorageLocation[]
+  instruments              Instrument[]
+  invoices                 Invoice[]
+  cashSessions             CashSession[]
+  expenses                 Expense[]
+  warehouses               Warehouse[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, code])
+}
+
+model BranchWorkingHours {
+  id              String @id @default(uuid(7)) @db.Uuid
+  tenantId        String @db.Uuid
+  branchId        String @db.Uuid
+  weekday         Int // 0 = Sunday
+  opensAt         String // "08:00"
+  closesAt        String
+  slotMinutes     Int    @default(30)
+  capacityPerSlot Int
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  branch Branch @relation(fields: [tenantId, branchId], references: [tenantId, id], onDelete: Cascade)
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, branchId, weekday])
+}
+
+model BranchClosure {
+  id       String   @id @default(uuid(7)) @db.Uuid
+  tenantId String   @db.Uuid
+  branchId String   @db.Uuid
+  date     DateTime @db.Date
+  reasonAr String?
+  reasonEn String?
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  branch Branch @relation(fields: [tenantId, branchId], references: [tenantId, id], onDelete: Cascade)
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, branchId, date])
+}
+
+/// Atomic capacity counter per bookable resource and slot (branch, coverage zone, collector).
+model CapacityUsage {
+  tenantId    String   @db.Uuid
+  resourceKey String // "branch:{id}" | "zone:{id}" | "collector:{id}"
+  slotStart   DateTime
+  booked      Int      @default(0)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@id([tenantId, resourceKey, slotStart])
+}
+
+/// A login identity of a laboratory: staff, collector or doctor-portal user.
+model User {
+  id           String    @id @default(uuid(7)) @db.Uuid
+  tenantId     String    @db.Uuid
+  email        String?
+  phone        String?
+  passwordHash String?
+  fullNameAr   String
+  fullNameEn   String?
+  locale       String    @default("ar")
+  isOwner      Boolean   @default(false)
+  isActive     Boolean   @default(true)
+  mfaEnabled   Boolean   @default(false)
+  mfaSecretEnc String?
+  lastLoginAt  DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+
+  rangesCreated           TestReferenceRange[] @relation("RangeCreatedBy")
+  rangesReviewed          TestReferenceRange[] @relation("RangeReviewedBy")
+  specimensCollected      Specimen[]           @relation("SpecimenCollectedBy")
+  specimensReceived       Specimen[]           @relation("SpecimenReceivedBy")
+  specimensRejected       Specimen[]           @relation("SpecimenRejectedBy")
+  resultsEntered          Result[]             @relation("ResultEnteredBy")
+  criticalResultsNotified Result[]             @relation("ResultCriticalNotifiedBy")
+  cashSessionsOpened      CashSession[]        @relation("CashOpenedBy")
+  cashSessionsClosed      CashSession[]        @relation("CashClosedBy")
+  refundsRequested        Refund[]             @relation("RefundRequestedBy")
+  refundsApproved         Refund[]             @relation("RefundApprovedBy")
+  employee                Employee?
+  userRoles               UserRole[]
+  userBranches            UserBranch[]
+  patientNotes            PatientNote[]
+  doctor                  Doctor?
+  collectorProfile        CollectorProfile?
+  resultVersions          ResultVersion[]
+  resultApprovals         ResultApproval[]
+  reports                 Report[]
+  payments                Payment[]
+  inventoryMovements      InventoryMovement[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, email])
+  @@unique([tenantId, phone])
+}
+
+model Employee {
+  id         String    @id @default(uuid(7)) @db.Uuid
+  tenantId   String    @db.Uuid
+  userId     String?   @db.Uuid
+  employeeNo String
+  fullNameAr String
+  fullNameEn String?
+  jobTitle   String?
+  nationalId String?
+  phone      String?
+  hireDate   DateTime? @db.Date
+  endDate    DateTime? @db.Date
+  isActive   Boolean   @default(true)
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  user   User?  @relation(fields: [tenantId, userId], references: [tenantId, id], onDelete: Restrict)
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, employeeNo])
+  @@unique([tenantId, userId])
+}
+
+model Role {
+  id           String   @id @default(uuid(7)) @db.Uuid
+  tenantId     String   @db.Uuid
+  key          String // OWNER, LAB_ADMIN, BRANCH_MANAGER, … or custom
+  nameAr       String
+  nameEn       String
+  isSystem     Boolean  @default(false) // system templates cannot be deleted
+  branchScoped Boolean  @default(false)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  tenant          Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  rolePermissions RolePermission[]
+  userRoles       UserRole[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, key])
+}
+
+model RolePermission {
+  tenantId      String @db.Uuid
+  roleId        String @db.Uuid
+  permissionKey String
+
+  tenant     Tenant     @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  role       Role       @relation(fields: [tenantId, roleId], references: [tenantId, id], onDelete: Cascade)
+  permission Permission @relation(fields: [permissionKey], references: [key], onDelete: Cascade)
+
+  @@id([tenantId, roleId, permissionKey])
+}
+
+model UserRole {
+  id       String  @id @default(uuid(7)) @db.Uuid
+  tenantId String  @db.Uuid
+  userId   String  @db.Uuid
+  roleId   String  @db.Uuid
+  /// Null = all branches the user is assigned to; set = role applies only in this branch.
+  branchId String? @db.Uuid
+
+  tenant Tenant  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  user   User    @relation(fields: [tenantId, userId], references: [tenantId, id], onDelete: Cascade)
+  role   Role    @relation(fields: [tenantId, roleId], references: [tenantId, id], onDelete: Cascade)
+  branch Branch? @relation(fields: [tenantId, branchId], references: [tenantId, id], onDelete: Restrict)
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, userId, roleId, branchId])
+}
+
+model UserBranch {
+  tenantId String @db.Uuid
+  userId   String @db.Uuid
+  branchId String @db.Uuid
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  user   User   @relation(fields: [tenantId, userId], references: [tenantId, id], onDelete: Cascade)
+  branch Branch @relation(fields: [tenantId, branchId], references: [tenantId, id], onDelete: Cascade)
+
+  @@id([tenantId, userId, branchId])
+}
+
+model ApiKey {
+  id          String    @id @default(uuid(7)) @db.Uuid
+  tenantId    String    @db.Uuid
+  name        String
+  prefix      String    @unique // first chars shown in UI
+  keyHash     String    @unique
+  scopes      String[]
+  createdById String?   @db.Uuid
+  lastUsedAt  DateTime?
+  expiresAt   DateTime?
+  revokedAt   DateTime?
+  createdAt   DateTime  @default(now())
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, id])
+}
+
+// =============================================================================
+// TENANT: PATIENTS
+// =============================================================================
+
+/// Patient-portal login identity (phone + OTP). Holds one or more Patients through FamilyLink.
+model PatientAccount {
+  id           String    @id @default(uuid(7)) @db.Uuid
+  tenantId     String    @db.Uuid
+  phone        String? // E.164; null after anonymisation
+  email        String?
+  locale       String    @default("ar")
+  lastLoginAt  DateTime?
+  anonymizedAt DateTime?
+  createdAt    DateTime  @default(now())
+
+  tenant              Tenant               @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  familyLinks         FamilyLink[]
+  patientConsents     PatientConsent[]
+  dataSubjectRequests DataSubjectRequest[]
+  appointments        Appointment[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, phone])
+}
+
+model Patient {
+  id                String    @id @default(uuid(7)) @db.Uuid
+  tenantId          String    @db.Uuid
+  patientNo         String // tenant-unique, e.g. P-000123
+  fullNameAr        String
+  fullNameEn        String?
+  sex               Sex?
+  birthDate         DateTime? @db.Date
+  nationalId        String?
+  phone             String?
+  email             String?
+  addressText       String?
+  preferredBranchId String?   @db.Uuid
+  isActive          Boolean   @default(true)
+  anonymizedAt      DateTime?
+  createdById       String?   @db.Uuid
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  tenant                 Tenant                  @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  preferredBranch        Branch?                 @relation(fields: [tenantId, preferredBranchId], references: [tenantId, id], onDelete: Restrict)
+  familyLinks            FamilyLink[]
+  patientMedicalProfiles PatientMedicalProfile[]
+  patientNotes           PatientNote[]
+  patientConsents        PatientConsent[]
+  doctorPatientAccesses  DoctorPatientAccess[]
+  appointments           Appointment[]
+  orders                 Order[]
+  homeVisits             HomeVisit[]
+  specimens              Specimen[]
+  results                Result[]
+  invoices               Invoice[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, patientNo])
+  @@index([tenantId, phone])
+  @@index([tenantId, nationalId])
+}
+
+/// Links a person to a patient account. A child can be linked to both parents' accounts.
+model FamilyLink {
+  tenantId  String         @db.Uuid
+  accountId String         @db.Uuid
+  patientId String         @db.Uuid
+  relation  FamilyRelation
+  isActive  Boolean        @default(true)
+  createdAt DateTime       @default(now())
+
+  tenant  Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  account PatientAccount @relation(fields: [tenantId, accountId], references: [tenantId, id], onDelete: Cascade)
+  patient Patient        @relation(fields: [tenantId, patientId], references: [tenantId, id], onDelete: Cascade)
+
+  @@id([tenantId, accountId, patientId])
+}
+
+model PatientMedicalProfile {
+  tenantId          String   @db.Uuid
+  patientId         String   @db.Uuid
+  bloodGroup        String?
+  chronicConditions String[]
+  medications       String[]
+  allergies         String[]
+  pregnancyStatus   String?
+  notes             String?
+  updatedById       String?  @db.Uuid
+  updatedAt         DateTime @updatedAt
+
+  tenant  Tenant  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  patient Patient @relation(fields: [tenantId, patientId], references: [tenantId, id], onDelete: Cascade)
+
+  @@id([tenantId, patientId])
+}
+
+/// Internal notes; readable only with permission "patients.notes.read".
+model PatientNote {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  tenantId  String   @db.Uuid
+  patientId String   @db.Uuid
+  authorId  String   @db.Uuid
+  body      String
+  createdAt DateTime @default(now())
+
+  tenant  Tenant  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  patient Patient @relation(fields: [tenantId, patientId], references: [tenantId, id], onDelete: Cascade)
+  author  User    @relation(fields: [tenantId, authorId], references: [tenantId, id], onDelete: Restrict)
+
+  @@unique([tenantId, id])
+  @@index([tenantId, patientId])
+}
+
+/// Append-only consent history. Current state = latest row per (subject, type, scope).
+model PatientConsent {
+  id             String      @id @default(uuid(7)) @db.Uuid
+  tenantId       String      @db.Uuid
+  accountId      String?     @db.Uuid
+  patientId      String?     @db.Uuid
+  type           ConsentType
+  granted        Boolean
+  doctorId       String?     @db.Uuid // DOCTOR_ACCESS scope
+  policyVersion  String
+  expiresAt      DateTime?
+  ip             String?
+  userAgent      String?
+  recordedByType ActorType
+  recordedById   String?     @db.Uuid
+  at             DateTime    @default(now())
+
+  tenant                Tenant                @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  account               PatientAccount?       @relation(fields: [tenantId, accountId], references: [tenantId, id], onDelete: Restrict)
+  patient               Patient?              @relation(fields: [tenantId, patientId], references: [tenantId, id], onDelete: Restrict)
+  doctor                Doctor?               @relation(fields: [tenantId, doctorId], references: [tenantId, id], onDelete: Restrict)
+  doctorPatientAccesses DoctorPatientAccess[]
+
+  @@unique([tenantId, id])
+  @@index([tenantId, patientId, type, at])
+  @@index([tenantId, accountId, type, at])
+}
+
+model DataSubjectRequest {
+  id          String            @id @default(uuid(7)) @db.Uuid
+  tenantId    String            @db.Uuid
+  accountId   String?           @db.Uuid
+  type        DataRequestType
+  status      DataRequestStatus @default(PENDING)
+  mode        String? // ANONYMIZE | HARD_DELETE for erasure
+  fileId      String?           @db.Uuid
+  handledById String?           @db.Uuid
+  handledAt   DateTime?
+  note        String?
+  createdAt   DateTime          @default(now())
+
+  tenant  Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  account PatientAccount? @relation(fields: [tenantId, accountId], references: [tenantId, id], onDelete: Restrict)
+
+  @@unique([tenantId, id])
+}
+
+// =============================================================================
+// TENANT: DOCTORS AND CONTRACTS
+// =============================================================================
+
+model Doctor {
+  id            String   @id @default(uuid(7)) @db.Uuid
+  tenantId      String   @db.Uuid
+  doctorNo      String
+  userId        String?  @db.Uuid // doctor portal login
+  fullNameAr    String
+  fullNameEn    String?
+  specialty     String?
+  licenseNo     String?
+  phone         String?
+  email         String?
+  clinicName    String?
+  clinicAddress String?
+  isActive      Boolean  @default(true)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  tenant                Tenant                @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  user                  User?                 @relation(fields: [tenantId, userId], references: [tenantId, id], onDelete: Restrict)
+  patientConsents       PatientConsent[]
+  doctorContracts       DoctorContract[]
+  doctorPatientAccesses DoctorPatientAccess[]
+  orders                Order[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, doctorNo])
+  @@unique([tenantId, userId])
+}
+
+/// Contract for separately documented, genuine services. Intentionally has NO percentage or
+/// referral-volume fields: compensation tied to referrals is not supported by design.
+model DoctorContract {
+  id                 String         @id @default(uuid(7)) @db.Uuid
+  tenantId           String         @db.Uuid
+  doctorId           String         @db.Uuid
+  contractNo         String
+  type               ContractType
+  serviceDescription String
+  status             ContractStatus @default(DRAFT)
+  startDate          DateTime       @db.Date
+  endDate            DateTime?      @db.Date
+  /// Fixed fee for the documented services (e.g. per month or per deliverable). Never a percentage.
+  fixedFeeAmount     Decimal?       @db.Decimal(14, 2)
+  feeCurrency        String?        @db.Char(3)
+  feeBasis           String? // PER_MONTH | PER_DELIVERABLE | PER_SESSION
+  approvedById       String?        @db.Uuid
+  approvedAt         DateTime?
+  terminatedAt       DateTime?
+  createdAt          DateTime       @default(now())
+  updatedAt          DateTime       @updatedAt
+
+  tenant                  Tenant                   @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  doctor                  Doctor                   @relation(fields: [tenantId, doctorId], references: [tenantId, id], onDelete: Restrict)
+  doctorContractDocuments DoctorContractDocument[]
+  doctorServicePayments   DoctorServicePayment[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, contractNo])
+}
+
+model DoctorContractDocument {
+  id         String   @id @default(uuid(7)) @db.Uuid
+  tenantId   String   @db.Uuid
+  contractId String   @db.Uuid
+  fileId     String   @db.Uuid
+  title      String
+  createdAt  DateTime @default(now())
+
+  tenant   Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  contract DoctorContract @relation(fields: [tenantId, contractId], references: [tenantId, id], onDelete: Cascade)
+  file     StoredFile     @relation(fields: [tenantId, fileId], references: [tenantId, id], onDelete: Restrict)
+
+  @@unique([tenantId, id])
+}
+
+/// Payment for a delivered, documented service under an active contract, with invoice and approver.
+model DoctorServicePayment {
+  id                 String        @id @default(uuid(7)) @db.Uuid
+  tenantId           String        @db.Uuid
+  contractId         String        @db.Uuid
+  serviceDescription String
+  servicePeriodStart DateTime?     @db.Date
+  servicePeriodEnd   DateTime?     @db.Date
+  supplierInvoiceNo  String
+  invoiceFileId      String        @db.Uuid
+  amount             Decimal       @db.Decimal(14, 2)
+  currency           String        @db.Char(3)
+  status             ExpenseStatus @default(SUBMITTED)
+  approvedById       String?       @db.Uuid
+  approvedAt         DateTime?
+  paidAt             DateTime?
+  createdById        String        @db.Uuid
+  createdAt          DateTime      @default(now())
+
+  tenant      Tenant         @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  contract    DoctorContract @relation(fields: [tenantId, contractId], references: [tenantId, id], onDelete: Restrict)
+  invoiceFile StoredFile     @relation(fields: [tenantId, invoiceFileId], references: [tenantId, id], onDelete: Restrict)
+
+  @@unique([tenantId, id])
+}
+
+/// Explicit, consented access of a doctor to a patient's released results.
+model DoctorPatientAccess {
+  id        String    @id @default(uuid(7)) @db.Uuid
+  tenantId  String    @db.Uuid
+  doctorId  String    @db.Uuid
+  patientId String    @db.Uuid
+  consentId String    @db.Uuid
+  grantedAt DateTime  @default(now())
+  expiresAt DateTime?
+  revokedAt DateTime?
+
+  tenant  Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  doctor  Doctor         @relation(fields: [tenantId, doctorId], references: [tenantId, id], onDelete: Cascade)
+  patient Patient        @relation(fields: [tenantId, patientId], references: [tenantId, id], onDelete: Cascade)
+  consent PatientConsent @relation(fields: [tenantId, consentId], references: [tenantId, id], onDelete: Restrict)
+
+  @@unique([tenantId, id])
+  @@index([tenantId, doctorId, patientId])
+}
+
+// =============================================================================
+// TENANT: TEST CATALOG
+// =============================================================================
+
+model TestCategory {
+  id        String  @id @default(uuid(7)) @db.Uuid
+  tenantId  String  @db.Uuid
+  code      String
+  nameAr    String
+  nameEn    String
+  parentId  String? @db.Uuid
+  sortOrder Int     @default(0)
+  isActive  Boolean @default(true)
+
+  tenant   Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  parent   TestCategory?  @relation("CategoryTree", fields: [tenantId, parentId], references: [tenantId, id], onDelete: Restrict)
+  children TestCategory[] @relation("CategoryTree")
+  tests    Test[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, code])
+}
+
+model SpecimenType {
+  id       String  @id @default(uuid(7)) @db.Uuid
+  tenantId String  @db.Uuid
+  code     String // SERUM, EDTA_WB, URINE, …
+  nameAr   String
+  nameEn   String
+  isActive Boolean @default(true)
+
+  tenant    Tenant     @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  tests     Test[]
+  specimens Specimen[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, code])
+}
+
+model ContainerType {
+  id              String   @id @default(uuid(7)) @db.Uuid
+  tenantId        String   @db.Uuid
+  code            String
+  nameAr          String
+  nameEn          String
+  capColor        String?
+  volumeMl        Decimal? @db.Decimal(6, 2)
+  inventoryItemId String?  @db.Uuid // consumed on collection
+  isActive        Boolean  @default(true)
+
+  tenant        Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  inventoryItem InventoryItem? @relation(fields: [tenantId, inventoryItemId], references: [tenantId, id], onDelete: Restrict)
+  tests         Test[]
+  specimens     Specimen[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, code])
+}
+
+model Test {
+  id                 String     @id @default(uuid(7)) @db.Uuid
+  tenantId           String     @db.Uuid
+  code               String
+  slug               String
+  nameAr             String
+  nameEn             String
+  categoryId         String?    @db.Uuid
+  descriptionAr      String?
+  descriptionEn      String?
+  specimenTypeId     String?    @db.Uuid
+  containerTypeId    String?    @db.Uuid
+  preparationAr      String?
+  preparationEn      String?
+  fastingHours       Int        @default(0)
+  turnaroundHours    Int
+  methodology        String?
+  resultType         ResultType @default(NUMERIC)
+  defaultUnit        String?
+  decimals           Int        @default(2)
+  price              Decimal    @db.Decimal(14, 2)
+  internalCost       Decimal?   @db.Decimal(14, 2)
+  isOutsourced       Boolean    @default(false)
+  outsourceLabName   String?
+  retestIntervalDays Int?
+  loincCode          String?
+  calculationFormula String? // for CALCULATED tests, references other test codes
+  isOrderableOnline  Boolean    @default(true)
+  isActive           Boolean    @default(true)
+  createdAt          DateTime   @default(now())
+  updatedAt          DateTime   @updatedAt
+
+  tenant                   Tenant                   @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  category                 TestCategory?            @relation(fields: [tenantId, categoryId], references: [tenantId, id], onDelete: Restrict)
+  specimenType             SpecimenType?            @relation(fields: [tenantId, specimenTypeId], references: [tenantId, id], onDelete: Restrict)
+  containerType            ContainerType?           @relation(fields: [tenantId, containerTypeId], references: [tenantId, id], onDelete: Restrict)
+  testReferenceRanges      TestReferenceRange[]
+  testOptions              TestOption[]
+  testBranchAvailabilities TestBranchAvailability[]
+  priceHistories           PriceHistory[]
+  testPackageItems         TestPackageItem[]
+  orderItems               OrderItem[]
+  instrumentTestMappings   InstrumentTestMapping[]
+  results                  Result[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, code])
+  @@unique([tenantId, slug])
+}
+
+/// Reference range; must be APPROVED by an authorized reviewer before it is used for flags.
+model TestReferenceRange {
+  id           String      @id @default(uuid(7)) @db.Uuid
+  tenantId     String      @db.Uuid
+  testId       String      @db.Uuid
+  unit         String
+  sex          Sex?
+  ageMinDays   Int?
+  ageMaxDays   Int?
+  low          Decimal?    @db.Decimal(18, 6)
+  high         Decimal?    @db.Decimal(18, 6)
+  criticalLow  Decimal?    @db.Decimal(18, 6)
+  criticalHigh Decimal?    @db.Decimal(18, 6)
+  textNormal   String?
+  displayText  String? // e.g. "< 5.7"
+  status       RangeStatus @default(DRAFT)
+  createdById  String      @db.Uuid
+  reviewedById String?     @db.Uuid
+  reviewedAt   DateTime?
+  createdAt    DateTime    @default(now())
+
+  tenant     Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  test       Test     @relation(fields: [tenantId, testId], references: [tenantId, id], onDelete: Cascade)
+  createdBy  User     @relation("RangeCreatedBy", fields: [tenantId, createdById], references: [tenantId, id], onDelete: Restrict)
+  reviewedBy User?    @relation("RangeReviewedBy", fields: [tenantId, reviewedById], references: [tenantId, id], onDelete: Restrict)
+  results    Result[]
+
+  @@unique([tenantId, id])
+  @@index([tenantId, testId, status])
+}
+
+model TestOption {
+  id         String  @id @default(uuid(7)) @db.Uuid
+  tenantId   String  @db.Uuid
+  testId     String  @db.Uuid
+  valueAr    String
+  valueEn    String
+  isAbnormal Boolean @default(false)
+  sortOrder  Int     @default(0)
+
+  tenant  Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  test    Test     @relation(fields: [tenantId, testId], references: [tenantId, id], onDelete: Cascade)
+  results Result[]
+
+  @@unique([tenantId, id])
+}
+
+model TestBranchAvailability {
+  tenantId      String   @db.Uuid
+  testId        String   @db.Uuid
+  branchId      String   @db.Uuid
+  isAvailable   Boolean  @default(true)
+  priceOverride Decimal? @db.Decimal(14, 2)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  test   Test   @relation(fields: [tenantId, testId], references: [tenantId, id], onDelete: Cascade)
+  branch Branch @relation(fields: [tenantId, branchId], references: [tenantId, id], onDelete: Cascade)
+
+  @@id([tenantId, testId, branchId])
+}
+
+model PriceHistory {
+  id          String   @id @default(uuid(7)) @db.Uuid
+  tenantId    String   @db.Uuid
+  testId      String?  @db.Uuid
+  packageId   String?  @db.Uuid
+  branchId    String?  @db.Uuid
+  oldPrice    Decimal? @db.Decimal(14, 2)
+  newPrice    Decimal  @db.Decimal(14, 2)
+  reason      String?
+  changedById String   @db.Uuid
+  changedAt   DateTime @default(now())
+
+  tenant  Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  test    Test?        @relation(fields: [tenantId, testId], references: [tenantId, id], onDelete: Restrict)
+  package TestPackage? @relation(fields: [tenantId, packageId], references: [tenantId, id], onDelete: Restrict)
+
+  @@unique([tenantId, id])
+  @@index([tenantId, testId, changedAt])
+}
+
+model TestPackage {
+  id                String      @id @default(uuid(7)) @db.Uuid
+  tenantId          String      @db.Uuid
+  type              PackageType
+  code              String
+  slug              String
+  nameAr            String
+  nameEn            String
+  descriptionAr     String?
+  descriptionEn     String?
+  price             Decimal     @db.Decimal(14, 2)
+  isOrderableOnline Boolean     @default(true)
+  isActive          Boolean     @default(true)
+  sortOrder         Int         @default(0)
+  createdAt         DateTime    @default(now())
+  updatedAt         DateTime    @updatedAt
+
+  tenant           Tenant            @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  priceHistories   PriceHistory[]
+  testPackageItems TestPackageItem[]
+  orderItems       OrderItem[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, code])
+  @@unique([tenantId, slug])
+}
+
+model TestPackageItem {
+  tenantId  String @db.Uuid
+  packageId String @db.Uuid
+  testId    String @db.Uuid
+  sortOrder Int    @default(0)
+
+  tenant  Tenant      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  package TestPackage @relation(fields: [tenantId, packageId], references: [tenantId, id], onDelete: Cascade)
+  test    Test        @relation(fields: [tenantId, testId], references: [tenantId, id], onDelete: Restrict)
+
+  @@id([tenantId, packageId, testId])
+}
+
+model Discount {
+  id                 String       @id @default(uuid(7)) @db.Uuid
+  tenantId           String       @db.Uuid
+  code               String? // null = staff-applied discount rule without code
+  nameAr             String
+  nameEn             String
+  type               DiscountType
+  value              Decimal      @db.Decimal(14, 2)
+  maxUses            Int?
+  usedCount          Int          @default(0)
+  minSubtotal        Decimal?     @db.Decimal(14, 2)
+  validFrom          DateTime?
+  validTo            DateTime?
+  appliesToVisitFee  Boolean      @default(false)
+  requiresPermission Boolean      @default(false)
+  isActive           Boolean      @default(true)
+  createdAt          DateTime     @default(now())
+
+  tenant Tenant  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  orders Order[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, code])
+}
+
+// =============================================================================
+// TENANT: HOME COLLECTION RESOURCES
+// =============================================================================
+
+model CoverageZone {
+  id              String   @id @default(uuid(7)) @db.Uuid
+  tenantId        String   @db.Uuid
+  branchId        String   @db.Uuid
+  nameAr          String
+  nameEn          String
+  /// GeoJSON Polygon/MultiPolygon. (PostGIS geometry column can be added later via SQL.)
+  area            Json
+  travelFee       Decimal  @db.Decimal(14, 2)
+  slotMinutes     Int      @default(60)
+  capacityPerSlot Int
+  isActive        Boolean  @default(true)
+  createdAt       DateTime @default(now())
+
+  tenant           Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  branch           Branch             @relation(fields: [tenantId, branchId], references: [tenantId, id], onDelete: Restrict)
+  zoneWorkingHours ZoneWorkingHours[]
+  collectorZones   CollectorZone[]
+  homeVisits       HomeVisit[]
+
+  @@unique([tenantId, id])
+}
+
+model ZoneWorkingHours {
+  id       String @id @default(uuid(7)) @db.Uuid
+  tenantId String @db.Uuid
+  zoneId   String @db.Uuid
+  weekday  Int
+  opensAt  String
+  closesAt String
+
+  tenant Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  zone   CoverageZone @relation(fields: [tenantId, zoneId], references: [tenantId, id], onDelete: Cascade)
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, zoneId, weekday])
+}
+
+model CollectorProfile {
+  id              String    @id @default(uuid(7)) @db.Uuid
+  tenantId        String    @db.Uuid
+  userId          String    @db.Uuid
+  vehicleType     String?
+  maxVisitsPerDay Int       @default(12)
+  isAvailable     Boolean   @default(true)
+  lastLatitude    Decimal?  @db.Decimal(9, 6)
+  lastLongitude   Decimal?  @db.Decimal(9, 6)
+  lastSeenAt      DateTime?
+
+  tenant          Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  user            User             @relation(fields: [tenantId, userId], references: [tenantId, id], onDelete: Cascade)
+  collectorZones  CollectorZone[]
+  collectorShifts CollectorShift[]
+  homeVisits      HomeVisit[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, userId])
+}
+
+model CollectorZone {
+  tenantId    String @db.Uuid
+  collectorId String @db.Uuid
+  zoneId      String @db.Uuid
+
+  tenant    Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  collector CollectorProfile @relation(fields: [tenantId, collectorId], references: [tenantId, id], onDelete: Cascade)
+  zone      CoverageZone     @relation(fields: [tenantId, zoneId], references: [tenantId, id], onDelete: Cascade)
+
+  @@id([tenantId, collectorId, zoneId])
+}
+
+model CollectorShift {
+  id          String @id @default(uuid(7)) @db.Uuid
+  tenantId    String @db.Uuid
+  collectorId String @db.Uuid
+  weekday     Int
+  startsAt    String
+  endsAt      String
+
+  tenant    Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  collector CollectorProfile @relation(fields: [tenantId, collectorId], references: [tenantId, id], onDelete: Cascade)
+
+  @@unique([tenantId, id])
+}
+
+// =============================================================================
+// TENANT: APPOINTMENTS, ORDERS, HOME VISITS
+// =============================================================================
+
+model Appointment {
+  id             String            @id @default(uuid(7)) @db.Uuid
+  tenantId       String            @db.Uuid
+  appointmentNo  String
+  patientId      String            @db.Uuid
+  accountId      String?           @db.Uuid
+  branchId       String            @db.Uuid
+  type           AppointmentType
+  source         BookingSource
+  status         AppointmentStatus @default(REQUESTED)
+  scheduledStart DateTime
+  scheduledEnd   DateTime
+  capacityKey    String // resource used for the capacity reservation
+  notes          String?
+  cancelledAt    DateTime?
+  cancelReason   String?
+  checkedInAt    DateTime?
+  createdById    String?           @db.Uuid
+  createdAt      DateTime          @default(now())
+  updatedAt      DateTime          @updatedAt
+
+  tenant    Tenant          @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  patient   Patient         @relation(fields: [tenantId, patientId], references: [tenantId, id], onDelete: Restrict)
+  account   PatientAccount? @relation(fields: [tenantId, accountId], references: [tenantId, id], onDelete: Restrict)
+  branch    Branch          @relation(fields: [tenantId, branchId], references: [tenantId, id], onDelete: Restrict)
+  order     Order?
+  homeVisit HomeVisit?
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, appointmentNo])
+  @@index([tenantId, branchId, scheduledStart])
+  @@index([tenantId, status, scheduledStart])
+}
+
+model Order {
+  id                String        @id @default(uuid(7)) @db.Uuid
+  tenantId          String        @db.Uuid
+  orderNo           String
+  patientId         String        @db.Uuid
+  branchId          String        @db.Uuid
+  appointmentId     String?       @db.Uuid
+  referringDoctorId String?       @db.Uuid
+  status            OrderStatus   @default(REGISTERED)
+  priority          OrderPriority @default(ROUTINE)
+  source            BookingSource
+  clinicalNotes     String?
+  currency          String        @db.Char(3)
+  subtotal          Decimal       @db.Decimal(14, 2)
+  discountTotal     Decimal       @default(0) @db.Decimal(14, 2)
+  visitFee          Decimal       @default(0) @db.Decimal(14, 2)
+  total             Decimal       @db.Decimal(14, 2)
+  discountId        String?       @db.Uuid
+  createdById       String?       @db.Uuid
+  cancelledAt       DateTime?
+  cancelReason      String?
+  createdAt         DateTime      @default(now())
+  updatedAt         DateTime      @updatedAt
+
+  tenant          Tenant       @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  patient         Patient      @relation(fields: [tenantId, patientId], references: [tenantId, id], onDelete: Restrict)
+  branch          Branch       @relation(fields: [tenantId, branchId], references: [tenantId, id], onDelete: Restrict)
+  appointment     Appointment? @relation(fields: [tenantId, appointmentId], references: [tenantId, id], onDelete: Restrict)
+  referringDoctor Doctor?      @relation(fields: [tenantId, referringDoctorId], references: [tenantId, id], onDelete: Restrict)
+  discount        Discount?    @relation(fields: [tenantId, discountId], references: [tenantId, id], onDelete: Restrict)
+  orderItems      OrderItem[]
+  specimens       Specimen[]
+  results         Result[]
+  reports         Report[]
+  invoices        Invoice[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, orderNo])
+  @@unique([tenantId, appointmentId])
+  @@index([tenantId, patientId, createdAt])
+  @@index([tenantId, branchId, status, createdAt])
+  @@index([tenantId, referringDoctorId, createdAt])
+}
+
+/// A package line has child test lines (parentItemId). Prices are snapshots.
+model OrderItem {
+  id             String          @id @default(uuid(7)) @db.Uuid
+  tenantId       String          @db.Uuid
+  orderId        String          @db.Uuid
+  parentItemId   String?         @db.Uuid
+  testId         String?         @db.Uuid
+  packageId      String?         @db.Uuid
+  nameArSnapshot String
+  nameEnSnapshot String
+  unitPrice      Decimal         @db.Decimal(14, 2)
+  discountAmount Decimal         @default(0) @db.Decimal(14, 2)
+  status         OrderItemStatus @default(PENDING)
+  specimenId     String?         @db.Uuid
+  createdAt      DateTime        @default(now())
+
+  tenant       Tenant        @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  order        Order         @relation(fields: [tenantId, orderId], references: [tenantId, id], onDelete: Cascade)
+  parent       OrderItem?    @relation("OrderItemTree", fields: [tenantId, parentItemId], references: [tenantId, id], onDelete: Restrict)
+  children     OrderItem[]   @relation("OrderItemTree")
+  test         Test?         @relation(fields: [tenantId, testId], references: [tenantId, id], onDelete: Restrict)
+  package      TestPackage?  @relation(fields: [tenantId, packageId], references: [tenantId, id], onDelete: Restrict)
+  specimen     Specimen?     @relation(fields: [tenantId, specimenId], references: [tenantId, id], onDelete: Restrict)
+  result       Result?
+  invoiceLines InvoiceLine[]
+
+  @@unique([tenantId, id])
+  @@index([tenantId, orderId])
+  @@index([tenantId, specimenId])
+}
+
+model HomeVisit {
+  id                  String          @id @default(uuid(7)) @db.Uuid
+  tenantId            String          @db.Uuid
+  visitNo             String
+  appointmentId       String          @db.Uuid
+  patientId           String          @db.Uuid
+  zoneId              String          @db.Uuid
+  collectorId         String?         @db.Uuid
+  status              HomeVisitStatus @default(REQUESTED)
+  addressText         String
+  addressNotes        String?
+  latitude            Decimal?        @db.Decimal(9, 6)
+  longitude           Decimal?        @db.Decimal(9, 6)
+  contactPhone        String
+  travelFee           Decimal         @db.Decimal(14, 2)
+  assignedAt          DateTime?
+  acceptedAt          DateTime?
+  arrivedAt           DateTime?
+  collectedAt         DateTime?
+  deliveredAt         DateTime?
+  deliveredToBranchId String?         @db.Uuid
+  failureReason       String?
+  createdAt           DateTime        @default(now())
+  updatedAt           DateTime        @updatedAt
+
+  tenant            Tenant            @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  appointment       Appointment       @relation(fields: [tenantId, appointmentId], references: [tenantId, id], onDelete: Restrict)
+  patient           Patient           @relation(fields: [tenantId, patientId], references: [tenantId, id], onDelete: Restrict)
+  zone              CoverageZone      @relation(fields: [tenantId, zoneId], references: [tenantId, id], onDelete: Restrict)
+  collector         CollectorProfile? @relation(fields: [tenantId, collectorId], references: [tenantId, id], onDelete: Restrict)
+  deliveredToBranch Branch?           @relation(fields: [tenantId, deliveredToBranchId], references: [tenantId, id], onDelete: Restrict)
+  homeVisitEvents   HomeVisitEvent[]
+  specimens         Specimen[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, visitNo])
+  @@unique([tenantId, appointmentId])
+  @@index([tenantId, collectorId, status])
+}
+
+model HomeVisitEvent {
+  id          String          @id @default(uuid(7)) @db.Uuid
+  tenantId    String          @db.Uuid
+  homeVisitId String          @db.Uuid
+  status      HomeVisitStatus
+  actorType   ActorType
+  actorId     String?         @db.Uuid
+  latitude    Decimal?        @db.Decimal(9, 6)
+  longitude   Decimal?        @db.Decimal(9, 6)
+  note        String?
+  at          DateTime        @default(now())
+
+  tenant    Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  homeVisit HomeVisit @relation(fields: [tenantId, homeVisitId], references: [tenantId, id], onDelete: Cascade)
+
+  @@unique([tenantId, id])
+  @@index([tenantId, homeVisitId, at])
+}
+
+// =============================================================================
+// TENANT: LIMS — SPECIMENS, RESULTS, REPORTS, INSTRUMENTS
+// =============================================================================
+
+model RejectionReason {
+  id                   String  @id @default(uuid(7)) @db.Uuid
+  tenantId             String  @db.Uuid
+  code                 String // HEMOLYZED, CLOTTED, INSUFFICIENT, WRONG_TUBE, UNLABELED, …
+  nameAr               String
+  nameEn               String
+  requiresRecollection Boolean @default(true)
+  isActive             Boolean @default(true)
+
+  tenant    Tenant     @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  specimens Specimen[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, code])
+}
+
+model StorageLocation {
+  id       String  @id @default(uuid(7)) @db.Uuid
+  tenantId String  @db.Uuid
+  branchId String  @db.Uuid
+  name     String
+  kind     String // FRIDGE | FREEZER | RACK | ROOM
+  isActive Boolean @default(true)
+
+  tenant    Tenant     @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  branch    Branch     @relation(fields: [tenantId, branchId], references: [tenantId, id], onDelete: Restrict)
+  specimens Specimen[]
+
+  @@unique([tenantId, id])
+}
+
+model Specimen {
+  id                  String         @id @default(uuid(7)) @db.Uuid
+  tenantId            String         @db.Uuid
+  barcode             String // tenant-unique, printed on label
+  orderId             String         @db.Uuid
+  patientId           String         @db.Uuid
+  specimenTypeId      String         @db.Uuid
+  containerTypeId     String?        @db.Uuid
+  status              SpecimenStatus @default(PENDING_COLLECTION)
+  collectedAt         DateTime?
+  collectedById       String?        @db.Uuid
+  collectedAtBranchId String?        @db.Uuid
+  homeVisitId         String?        @db.Uuid
+  receivedAt          DateTime?
+  receivedById        String?        @db.Uuid
+  receivedAtBranchId  String?        @db.Uuid
+  locationId          String?        @db.Uuid
+  rejectedAt          DateTime?
+  rejectedById        String?        @db.Uuid
+  rejectionReasonId   String?        @db.Uuid
+  rejectionNote       String?
+  parentSpecimenId    String?        @db.Uuid // aliquot
+  recollectionOfId    String?        @db.Uuid
+  createdAt           DateTime       @default(now())
+  updatedAt           DateTime       @updatedAt
+
+  tenant            Tenant           @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  order             Order            @relation(fields: [tenantId, orderId], references: [tenantId, id], onDelete: Restrict)
+  patient           Patient          @relation(fields: [tenantId, patientId], references: [tenantId, id], onDelete: Restrict)
+  specimenType      SpecimenType     @relation(fields: [tenantId, specimenTypeId], references: [tenantId, id], onDelete: Restrict)
+  containerType     ContainerType?   @relation(fields: [tenantId, containerTypeId], references: [tenantId, id], onDelete: Restrict)
+  collectedBy       User?            @relation("SpecimenCollectedBy", fields: [tenantId, collectedById], references: [tenantId, id], onDelete: Restrict)
+  receivedBy        User?            @relation("SpecimenReceivedBy", fields: [tenantId, receivedById], references: [tenantId, id], onDelete: Restrict)
+  rejectedBy        User?            @relation("SpecimenRejectedBy", fields: [tenantId, rejectedById], references: [tenantId, id], onDelete: Restrict)
+  homeVisit         HomeVisit?       @relation(fields: [tenantId, homeVisitId], references: [tenantId, id], onDelete: Restrict)
+  location          StorageLocation? @relation(fields: [tenantId, locationId], references: [tenantId, id], onDelete: Restrict)
+  rejectionReason   RejectionReason? @relation(fields: [tenantId, rejectionReasonId], references: [tenantId, id], onDelete: Restrict)
+  parentSpecimen    Specimen?        @relation("SpecimenAliquots", fields: [tenantId, parentSpecimenId], references: [tenantId, id], onDelete: Restrict)
+  aliquots          Specimen[]       @relation("SpecimenAliquots")
+  recollectionOf    Specimen?        @relation("SpecimenRecollections", fields: [tenantId, recollectionOfId], references: [tenantId, id], onDelete: Restrict)
+  recollections     Specimen[]       @relation("SpecimenRecollections")
+  collectedAtBranch Branch?          @relation("SpecimenCollectedAtBranch", fields: [tenantId, collectedAtBranchId], references: [tenantId, id], onDelete: Restrict)
+  receivedAtBranch  Branch?          @relation("SpecimenReceivedAtBranch", fields: [tenantId, receivedAtBranchId], references: [tenantId, id], onDelete: Restrict)
+  orderItems        OrderItem[]
+  specimenEvents    SpecimenEvent[]
+  results           Result[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, barcode])
+  @@index([tenantId, status, createdAt])
+  @@index([tenantId, orderId])
+}
+
+model SpecimenEvent {
+  id         String            @id @default(uuid(7)) @db.Uuid
+  tenantId   String            @db.Uuid
+  specimenId String            @db.Uuid
+  type       SpecimenEventType
+  fromStatus SpecimenStatus?
+  toStatus   SpecimenStatus?
+  actorType  ActorType
+  actorId    String?           @db.Uuid
+  branchId   String?           @db.Uuid
+  locationId String?           @db.Uuid
+  latitude   Decimal?          @db.Decimal(9, 6)
+  longitude  Decimal?          @db.Decimal(9, 6)
+  note       String?
+  at         DateTime          @default(now())
+
+  tenant   Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  specimen Specimen @relation(fields: [tenantId, specimenId], references: [tenantId, id], onDelete: Cascade)
+
+  @@unique([tenantId, id])
+  @@index([tenantId, specimenId, at])
+}
+
+model Instrument {
+  id              String             @id @default(uuid(7)) @db.Uuid
+  tenantId        String             @db.Uuid
+  branchId        String             @db.Uuid
+  name            String
+  manufacturer    String?
+  model           String?
+  serialNo        String?
+  protocol        InstrumentProtocol
+  configEncrypted String?
+  isActive        Boolean            @default(true)
+  lastMessageAt   DateTime?
+
+  tenant                 Tenant                  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  branch                 Branch                  @relation(fields: [tenantId, branchId], references: [tenantId, id], onDelete: Restrict)
+  instrumentTestMappings InstrumentTestMapping[]
+  results                Result[]
+
+  @@unique([tenantId, id])
+}
+
+model InstrumentTestMapping {
+  tenantId       String   @db.Uuid
+  instrumentId   String   @db.Uuid
+  instrumentCode String
+  testId         String   @db.Uuid
+  unit           String?
+  factor         Decimal? @db.Decimal(18, 6) // unit conversion multiplier
+
+  tenant     Tenant     @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  instrument Instrument @relation(fields: [tenantId, instrumentId], references: [tenantId, id], onDelete: Cascade)
+  test       Test       @relation(fields: [tenantId, testId], references: [tenantId, id], onDelete: Cascade)
+
+  @@id([tenantId, instrumentId, instrumentCode])
+}
+
+/// One result per orderable test line. Values are versioned in ResultVersion.
+model Result {
+  id                   String       @id @default(uuid(7)) @db.Uuid
+  tenantId             String       @db.Uuid
+  orderItemId          String       @db.Uuid
+  orderId              String       @db.Uuid
+  patientId            String       @db.Uuid
+  testId               String       @db.Uuid
+  specimenId           String?      @db.Uuid
+  status               ResultStatus @default(PENDING)
+  valueNumeric         Decimal?     @db.Decimal(18, 6)
+  valueText            String?
+  optionId             String?      @db.Uuid
+  unit                 String?
+  referenceRangeId     String?      @db.Uuid
+  refLow               Decimal?     @db.Decimal(18, 6)
+  refHigh              Decimal?     @db.Decimal(18, 6)
+  refText              String?
+  flag                 ResultFlag?
+  isCritical           Boolean      @default(false)
+  criticalNotifiedAt   DateTime?
+  criticalNotifiedById String?      @db.Uuid
+  criticalNotifiedTo   String?
+  source               ResultSource @default(MANUAL)
+  instrumentId         String?      @db.Uuid
+  comment              String?
+  currentVersion       Int          @default(0)
+  enteredById          String?      @db.Uuid
+  enteredAt            DateTime?
+  releasedAt           DateTime?
+  measuredAt           DateTime?
+  createdAt            DateTime     @default(now())
+  updatedAt            DateTime     @updatedAt
+
+  tenant             Tenant              @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  orderItem          OrderItem           @relation(fields: [tenantId, orderItemId], references: [tenantId, id], onDelete: Restrict)
+  order              Order               @relation(fields: [tenantId, orderId], references: [tenantId, id], onDelete: Restrict)
+  patient            Patient             @relation(fields: [tenantId, patientId], references: [tenantId, id], onDelete: Restrict)
+  test               Test                @relation(fields: [tenantId, testId], references: [tenantId, id], onDelete: Restrict)
+  specimen           Specimen?           @relation(fields: [tenantId, specimenId], references: [tenantId, id], onDelete: Restrict)
+  option             TestOption?         @relation(fields: [tenantId, optionId], references: [tenantId, id], onDelete: Restrict)
+  referenceRange     TestReferenceRange? @relation(fields: [tenantId, referenceRangeId], references: [tenantId, id], onDelete: Restrict)
+  instrument         Instrument?         @relation(fields: [tenantId, instrumentId], references: [tenantId, id], onDelete: Restrict)
+  enteredBy          User?               @relation("ResultEnteredBy", fields: [tenantId, enteredById], references: [tenantId, id], onDelete: Restrict)
+  criticalNotifiedBy User?               @relation("ResultCriticalNotifiedBy", fields: [tenantId, criticalNotifiedById], references: [tenantId, id], onDelete: Restrict)
+  resultVersions     ResultVersion[]
+  resultApprovals    ResultApproval[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, orderItemId])
+  @@index([tenantId, status, updatedAt])
+  @@index([tenantId, patientId, testId, measuredAt])
+}
+
+/// Immutable history of every value change (including amendments after release).
+model ResultVersion {
+  id             String       @id @default(uuid(7)) @db.Uuid
+  tenantId       String       @db.Uuid
+  resultId       String       @db.Uuid
+  version        Int
+  valueNumeric   Decimal?     @db.Decimal(18, 6)
+  valueText      String?
+  optionId       String?      @db.Uuid
+  unit           String?
+  flag           ResultFlag?
+  statusAtChange ResultStatus
+  reason         String?
+  changedById    String       @db.Uuid
+  changedAt      DateTime     @default(now())
+
+  tenant    Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  result    Result @relation(fields: [tenantId, resultId], references: [tenantId, id], onDelete: Restrict)
+  changedBy User   @relation(fields: [tenantId, changedById], references: [tenantId, id], onDelete: Restrict)
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, resultId, version])
+}
+
+model ResultApproval {
+  id       String           @id @default(uuid(7)) @db.Uuid
+  tenantId String           @db.Uuid
+  resultId String           @db.Uuid
+  version  Int
+  stage    ApprovalStage
+  decision ApprovalDecision
+  actorId  String           @db.Uuid
+  comment  String?
+  at       DateTime         @default(now())
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  result Result @relation(fields: [tenantId, resultId], references: [tenantId, id], onDelete: Restrict)
+  actor  User   @relation(fields: [tenantId, actorId], references: [tenantId, id], onDelete: Restrict)
+
+  @@unique([tenantId, id])
+  @@index([tenantId, resultId, at])
+}
+
+/// A rendered, versioned PDF report for an order.
+model Report {
+  id               String       @id @default(uuid(7)) @db.Uuid
+  tenantId         String       @db.Uuid
+  orderId          String       @db.Uuid
+  version          Int
+  status           ReportStatus @default(DRAFT)
+  fileId           String?      @db.Uuid
+  verificationCode String // printed as QR for authenticity checks
+  supersedesId     String?      @db.Uuid
+  amendmentReason  String?
+  generatedAt      DateTime?
+  releasedAt       DateTime?
+  releasedById     String?      @db.Uuid
+  revokedAt        DateTime?
+  firstViewedAt    DateTime?
+  createdAt        DateTime     @default(now())
+
+  tenant            Tenant             @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  order             Order              @relation(fields: [tenantId, orderId], references: [tenantId, id], onDelete: Restrict)
+  file              StoredFile?        @relation(fields: [tenantId, fileId], references: [tenantId, id], onDelete: Restrict)
+  supersedes        Report?            @relation("ReportAmendments", fields: [tenantId, supersedesId], references: [tenantId, id], onDelete: Restrict)
+  amendments        Report[]           @relation("ReportAmendments")
+  releasedBy        User?              @relation(fields: [tenantId, releasedById], references: [tenantId, id], onDelete: Restrict)
+  reportAccessLinks ReportAccessLink[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, orderId, version])
+  @@unique([tenantId, verificationCode])
+}
+
+/// Time-limited link sent to the patient; opening it still requires OTP verification.
+model ReportAccessLink {
+  id         String    @id @default(uuid(7)) @db.Uuid
+  tenantId   String    @db.Uuid
+  reportId   String    @db.Uuid
+  tokenHash  String    @unique
+  expiresAt  DateTime
+  lastUsedAt DateTime?
+  revokedAt  DateTime?
+  createdAt  DateTime  @default(now())
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  report Report @relation(fields: [tenantId, reportId], references: [tenantId, id], onDelete: Cascade)
+
+  @@unique([tenantId, id])
+}
+
+// =============================================================================
+// TENANT: FINANCE
+// =============================================================================
+
+model Invoice {
+  id            String        @id @default(uuid(7)) @db.Uuid
+  tenantId      String        @db.Uuid
+  invoiceNo     String
+  orderId       String?       @db.Uuid
+  patientId     String?       @db.Uuid
+  branchId      String        @db.Uuid
+  status        InvoiceStatus @default(DRAFT)
+  currency      String        @db.Char(3)
+  subtotal      Decimal       @db.Decimal(14, 2)
+  discountTotal Decimal       @default(0) @db.Decimal(14, 2)
+  taxTotal      Decimal       @default(0) @db.Decimal(14, 2)
+  total         Decimal       @db.Decimal(14, 2)
+  amountPaid    Decimal       @default(0) @db.Decimal(14, 2)
+  balanceDue    Decimal       @db.Decimal(14, 2)
+  issuedAt      DateTime?
+  dueAt         DateTime?
+  voidedAt      DateTime?
+  voidReason    String?
+  createdById   String?       @db.Uuid
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+
+  tenant       Tenant        @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  order        Order?        @relation(fields: [tenantId, orderId], references: [tenantId, id], onDelete: Restrict)
+  patient      Patient?      @relation(fields: [tenantId, patientId], references: [tenantId, id], onDelete: Restrict)
+  branch       Branch        @relation(fields: [tenantId, branchId], references: [tenantId, id], onDelete: Restrict)
+  invoiceLines InvoiceLine[]
+  payments     Payment[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, invoiceNo])
+  @@index([tenantId, branchId, status, issuedAt])
+}
+
+model InvoiceLine {
+  id          String  @id @default(uuid(7)) @db.Uuid
+  tenantId    String  @db.Uuid
+  invoiceId   String  @db.Uuid
+  orderItemId String? @db.Uuid
+  description String
+  quantity    Decimal @default(1) @db.Decimal(14, 3)
+  unitPrice   Decimal @db.Decimal(14, 2)
+  discount    Decimal @default(0) @db.Decimal(14, 2)
+  lineTotal   Decimal @db.Decimal(14, 2)
+
+  tenant    Tenant     @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  invoice   Invoice    @relation(fields: [tenantId, invoiceId], references: [tenantId, id], onDelete: Cascade)
+  orderItem OrderItem? @relation(fields: [tenantId, orderItemId], references: [tenantId, id], onDelete: Restrict)
+
+  @@unique([tenantId, id])
+}
+
+model CashSession {
+  id             String            @id @default(uuid(7)) @db.Uuid
+  tenantId       String            @db.Uuid
+  branchId       String            @db.Uuid
+  status         CashSessionStatus @default(OPEN)
+  currency       String            @db.Char(3)
+  openingFloat   Decimal           @db.Decimal(14, 2)
+  expectedCash   Decimal?          @db.Decimal(14, 2)
+  countedCash    Decimal?          @db.Decimal(14, 2)
+  variance       Decimal?          @db.Decimal(14, 2)
+  openedById     String            @db.Uuid
+  openedAt       DateTime          @default(now())
+  closedById     String?           @db.Uuid
+  closedAt       DateTime?
+  reconciledById String?           @db.Uuid
+  notes          String?
+
+  tenant   Tenant    @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  branch   Branch    @relation(fields: [tenantId, branchId], references: [tenantId, id], onDelete: Restrict)
+  openedBy User      @relation("CashOpenedBy", fields: [tenantId, openedById], references: [tenantId, id], onDelete: Restrict)
+  closedBy User?     @relation("CashClosedBy", fields: [tenantId, closedById], references: [tenantId, id], onDelete: Restrict)
+  payments Payment[]
+
+  @@unique([tenantId, id])
+  @@index([tenantId, branchId, openedAt])
+}
+
+model Payment {
+  id            String        @id @default(uuid(7)) @db.Uuid
+  tenantId      String        @db.Uuid
+  paymentNo     String
+  invoiceId     String        @db.Uuid
+  method        PaymentMethod
+  provider      String? // PAYMOB | FAWRY | … for ONLINE_GATEWAY
+  providerRef   String?
+  amount        Decimal       @db.Decimal(14, 2)
+  currency      String        @db.Char(3)
+  status        PaymentStatus @default(PENDING)
+  cashSessionId String?       @db.Uuid
+  receivedById  String?       @db.Uuid
+  paidAt        DateTime?
+  raw           Json?
+  createdAt     DateTime      @default(now())
+
+  tenant      Tenant       @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  invoice     Invoice      @relation(fields: [tenantId, invoiceId], references: [tenantId, id], onDelete: Restrict)
+  cashSession CashSession? @relation(fields: [tenantId, cashSessionId], references: [tenantId, id], onDelete: Restrict)
+  receivedBy  User?        @relation(fields: [tenantId, receivedById], references: [tenantId, id], onDelete: Restrict)
+  refunds     Refund[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, paymentNo])
+  @@unique([tenantId, provider, providerRef])
+  @@index([tenantId, invoiceId])
+}
+
+model Refund {
+  id            String       @id @default(uuid(7)) @db.Uuid
+  tenantId      String       @db.Uuid
+  paymentId     String       @db.Uuid
+  amount        Decimal      @db.Decimal(14, 2)
+  reason        String
+  status        RefundStatus @default(REQUESTED)
+  requestedById String       @db.Uuid
+  approvedById  String?      @db.Uuid
+  processedAt   DateTime?
+  providerRef   String?
+  createdAt     DateTime     @default(now())
+
+  tenant      Tenant  @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  payment     Payment @relation(fields: [tenantId, paymentId], references: [tenantId, id], onDelete: Restrict)
+  requestedBy User    @relation("RefundRequestedBy", fields: [tenantId, requestedById], references: [tenantId, id], onDelete: Restrict)
+  approvedBy  User?   @relation("RefundApprovedBy", fields: [tenantId, approvedById], references: [tenantId, id], onDelete: Restrict)
+
+  @@unique([tenantId, id])
+}
+
+model ExpenseCategory {
+  id       String  @id @default(uuid(7)) @db.Uuid
+  tenantId String  @db.Uuid
+  nameAr   String
+  nameEn   String
+  isActive Boolean @default(true)
+
+  tenant   Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  expenses Expense[]
+
+  @@unique([tenantId, id])
+}
+
+model Expense {
+  id            String        @id @default(uuid(7)) @db.Uuid
+  tenantId      String        @db.Uuid
+  expenseNo     String
+  branchId      String        @db.Uuid
+  categoryId    String        @db.Uuid
+  supplierId    String?       @db.Uuid
+  description   String
+  amount        Decimal       @db.Decimal(14, 2)
+  currency      String        @db.Char(3)
+  status        ExpenseStatus @default(DRAFT)
+  receiptFileId String?       @db.Uuid
+  incurredOn    DateTime      @db.Date
+  createdById   String        @db.Uuid
+  approvedById  String?       @db.Uuid
+  approvedAt    DateTime?
+  paidAt        DateTime?
+  createdAt     DateTime      @default(now())
+
+  tenant      Tenant          @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  branch      Branch          @relation(fields: [tenantId, branchId], references: [tenantId, id], onDelete: Restrict)
+  category    ExpenseCategory @relation(fields: [tenantId, categoryId], references: [tenantId, id], onDelete: Restrict)
+  supplier    Supplier?       @relation(fields: [tenantId, supplierId], references: [tenantId, id], onDelete: Restrict)
+  receiptFile StoredFile?     @relation(fields: [tenantId, receiptFileId], references: [tenantId, id], onDelete: Restrict)
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, expenseNo])
+}
+
+// =============================================================================
+// TENANT: INVENTORY
+// =============================================================================
+
+model Supplier {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  tenantId  String   @db.Uuid
+  name      String
+  phone     String?
+  email     String?
+  taxNumber String?
+  address   String?
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+
+  tenant           Tenant            @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  expenses         Expense[]
+  supplierPayments SupplierPayment[]
+  inventoryBatches InventoryBatch[]
+  purchaseOrders   PurchaseOrder[]
+
+  @@unique([tenantId, id])
+}
+
+model SupplierPayment {
+  id              String        @id @default(uuid(7)) @db.Uuid
+  tenantId        String        @db.Uuid
+  supplierId      String        @db.Uuid
+  purchaseOrderId String?       @db.Uuid
+  amount          Decimal       @db.Decimal(14, 2)
+  currency        String        @db.Char(3)
+  method          PaymentMethod
+  reference       String?
+  paidAt          DateTime
+  recordedById    String        @db.Uuid
+  createdAt       DateTime      @default(now())
+
+  tenant        Tenant         @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  supplier      Supplier       @relation(fields: [tenantId, supplierId], references: [tenantId, id], onDelete: Restrict)
+  purchaseOrder PurchaseOrder? @relation(fields: [tenantId, purchaseOrderId], references: [tenantId, id], onDelete: Restrict)
+
+  @@unique([tenantId, id])
+}
+
+model Warehouse {
+  id       String  @id @default(uuid(7)) @db.Uuid
+  tenantId String  @db.Uuid
+  branchId String  @db.Uuid
+  name     String
+  isActive Boolean @default(true)
+
+  tenant             Tenant              @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  branch             Branch              @relation(fields: [tenantId, branchId], references: [tenantId, id], onDelete: Restrict)
+  inventoryBatches   InventoryBatch[]
+  inventoryMovements InventoryMovement[]
+  purchaseOrders     PurchaseOrder[]
+
+  @@unique([tenantId, id])
+}
+
+model InventoryItem {
+  id              String            @id @default(uuid(7)) @db.Uuid
+  tenantId        String            @db.Uuid
+  sku             String
+  nameAr          String
+  nameEn          String
+  category        InventoryCategory
+  unit            String // piece, box, ml, test
+  minStockLevel   Decimal           @default(0) @db.Decimal(14, 3)
+  reorderQuantity Decimal?          @db.Decimal(14, 3)
+  trackBatches    Boolean           @default(true)
+  isActive        Boolean           @default(true)
+  createdAt       DateTime          @default(now())
+
+  tenant             Tenant              @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  containerTypes     ContainerType[]
+  inventoryBatches   InventoryBatch[]
+  inventoryMovements InventoryMovement[]
+  purchaseOrderLines PurchaseOrderLine[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, sku])
+}
+
+model InventoryBatch {
+  id             String    @id @default(uuid(7)) @db.Uuid
+  tenantId       String    @db.Uuid
+  itemId         String    @db.Uuid
+  warehouseId    String    @db.Uuid
+  batchNo        String
+  expiresAt      DateTime? @db.Date
+  quantityOnHand Decimal   @db.Decimal(14, 3)
+  unitCost       Decimal?  @db.Decimal(14, 2)
+  supplierId     String?   @db.Uuid
+  receivedAt     DateTime  @default(now())
+
+  tenant             Tenant              @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  item               InventoryItem       @relation(fields: [tenantId, itemId], references: [tenantId, id], onDelete: Restrict)
+  warehouse          Warehouse           @relation(fields: [tenantId, warehouseId], references: [tenantId, id], onDelete: Restrict)
+  supplier           Supplier?           @relation(fields: [tenantId, supplierId], references: [tenantId, id], onDelete: Restrict)
+  inventoryMovements InventoryMovement[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, itemId, warehouseId, batchNo])
+  @@index([tenantId, expiresAt])
+}
+
+/// Append-only ledger; quantityOnHand on batches is updated in the same transaction.
+model InventoryMovement {
+  id          String            @id @default(uuid(7)) @db.Uuid
+  tenantId    String            @db.Uuid
+  itemId      String            @db.Uuid
+  batchId     String?           @db.Uuid
+  warehouseId String            @db.Uuid
+  type        StockMovementType
+  quantity    Decimal           @db.Decimal(14, 3)
+  unitCost    Decimal?          @db.Decimal(14, 2)
+  refType     String? // PURCHASE_ORDER | SPECIMEN | TRANSFER | MANUAL
+  refId       String?           @db.Uuid
+  reason      String?
+  actorId     String            @db.Uuid
+  at          DateTime          @default(now())
+
+  tenant    Tenant          @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  item      InventoryItem   @relation(fields: [tenantId, itemId], references: [tenantId, id], onDelete: Restrict)
+  batch     InventoryBatch? @relation(fields: [tenantId, batchId], references: [tenantId, id], onDelete: Restrict)
+  warehouse Warehouse       @relation(fields: [tenantId, warehouseId], references: [tenantId, id], onDelete: Restrict)
+  actor     User            @relation(fields: [tenantId, actorId], references: [tenantId, id], onDelete: Restrict)
+
+  @@unique([tenantId, id])
+  @@index([tenantId, itemId, at])
+}
+
+model PurchaseOrder {
+  id           String              @id @default(uuid(7)) @db.Uuid
+  tenantId     String              @db.Uuid
+  poNo         String
+  supplierId   String              @db.Uuid
+  warehouseId  String              @db.Uuid
+  status       PurchaseOrderStatus @default(DRAFT)
+  currency     String              @db.Char(3)
+  total        Decimal             @default(0) @db.Decimal(14, 2)
+  expectedAt   DateTime?           @db.Date
+  createdById  String              @db.Uuid
+  approvedById String?             @db.Uuid
+  approvedAt   DateTime?
+  createdAt    DateTime            @default(now())
+
+  tenant             Tenant              @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  supplier           Supplier            @relation(fields: [tenantId, supplierId], references: [tenantId, id], onDelete: Restrict)
+  warehouse          Warehouse           @relation(fields: [tenantId, warehouseId], references: [tenantId, id], onDelete: Restrict)
+  supplierPayments   SupplierPayment[]
+  purchaseOrderLines PurchaseOrderLine[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, poNo])
+}
+
+model PurchaseOrderLine {
+  id               String  @id @default(uuid(7)) @db.Uuid
+  tenantId         String  @db.Uuid
+  purchaseOrderId  String  @db.Uuid
+  itemId           String  @db.Uuid
+  quantityOrdered  Decimal @db.Decimal(14, 3)
+  quantityReceived Decimal @default(0) @db.Decimal(14, 3)
+  unitCost         Decimal @db.Decimal(14, 2)
+
+  tenant        Tenant        @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  purchaseOrder PurchaseOrder @relation(fields: [tenantId, purchaseOrderId], references: [tenantId, id], onDelete: Cascade)
+  item          InventoryItem @relation(fields: [tenantId, itemId], references: [tenantId, id], onDelete: Restrict)
+
+  @@unique([tenantId, id])
+}
+
+// =============================================================================
+// TENANT: NOTIFICATIONS, INTEGRATIONS, AUDIT
+// =============================================================================
+
+model NotificationTemplate {
+  id                   String         @id @default(uuid(7)) @db.Uuid
+  tenantId             String         @db.Uuid
+  key                  String // booking_confirmed, result_ready, otp, home_visit_assigned, …
+  channel              MessageChannel
+  locale               String
+  subject              String?
+  body                 String
+  providerTemplateName String? // approved WhatsApp template name
+  isActive             Boolean        @default(true)
+  updatedAt            DateTime       @updatedAt
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, key, channel, locale])
+}
+
+/// Outbound message log. `payload` holds template variables only — never result values.
+model Notification {
+  id                String             @id @default(uuid(7)) @db.Uuid
+  tenantId          String             @db.Uuid
+  recipientType     ActorType
+  recipientId       String?            @db.Uuid
+  recipientAddress  String? // phone/email/device token (masked after delivery for PII minimisation)
+  channel           MessageChannel
+  templateKey       String
+  payload           Json?
+  status            NotificationStatus @default(QUEUED)
+  providerMessageId String?
+  attempts          Int                @default(0)
+  error             String?
+  scheduledFor      DateTime?
+  sentAt            DateTime?
+  deliveredAt       DateTime?
+  readAt            DateTime?
+  createdAt         DateTime           @default(now())
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, channel, providerMessageId])
+  @@index([tenantId, recipientType, recipientId, createdAt])
+  @@index([tenantId, status, createdAt])
+}
+
+model PushDevice {
+  id         String      @id @default(uuid(7)) @db.Uuid
+  tenantId   String      @db.Uuid
+  ownerType  SubjectType
+  ownerId    String      @db.Uuid
+  token      String
+  platform   String // ios | android | web
+  lastSeenAt DateTime    @default(now())
+  revokedAt  DateTime?
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, token])
+}
+
+/// Per-tenant provider credentials, AES-256-GCM encrypted with the tenant data key.
+model TenantIntegration {
+  id              String              @id @default(uuid(7)) @db.Uuid
+  tenantId        String              @db.Uuid
+  provider        IntegrationProvider
+  configEncrypted String
+  publicConfig    Json? // non-secret settings shown in UI (sender id, template language…)
+  status          IntegrationStatus   @default(NOT_CONFIGURED)
+  lastTestedAt    DateTime?
+  lastError       String?
+  updatedById     String?             @db.Uuid
+  updatedAt       DateTime            @updatedAt
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, provider])
+}
+
+/// Tamper-evident audit trail: each row stores the hash of the previous row of the same tenant.
+model AuditLog {
+  id             String    @id @default(uuid(7)) @db.Uuid
+  tenantId       String    @db.Uuid
+  actorType      ActorType
+  actorId        String?   @db.Uuid
+  impersonatorId String?   @db.Uuid
+  action         String // e.g. "result.approve", "patient.view", "invoice.refund"
+  entityType     String
+  entityId       String?   @db.Uuid
+  branchId       String?   @db.Uuid
+  ip             String?
+  userAgent      String?
+  before         Json?
+  after          Json?
+  metadata       Json?
+  prevHash       String?
+  hash           String
+  at             DateTime  @default(now())
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+
+  @@unique([tenantId, id])
+  @@index([tenantId, entityType, entityId, at])
+  @@index([tenantId, actorType, actorId, at])
+  @@index([tenantId, at])
+}
