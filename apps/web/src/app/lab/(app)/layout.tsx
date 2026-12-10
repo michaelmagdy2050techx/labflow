@@ -15,6 +15,9 @@ const INACTIVE = new Set(["SUSPENDED", "CANCELLED", "PENDING_DELETION"]);
 const nav: { href: string; label: string; permission?: string; whileSuspended?: boolean }[] = [
   { href: "/", label: "الرئيسية", whileSuspended: true },
   { href: "/patients", label: "المرضى", permission: "patients.read" },
+  { href: "/orders", label: "الطلبات", permission: "orders.read" },
+  { href: "/cash", label: "الخزنة", permission: "finance.cash" },
+  { href: "/refunds", label: "الاسترداد", permission: "finance.refunds.request" },
   { href: "/catalog", label: "التحاليل والأسعار", permission: "catalog.read" },
   { href: "/branches", label: "الفروع", permission: "branches.read" },
   { href: "/staff", label: "الموظفين", permission: "employees.read" },

@@ -6,7 +6,21 @@ import { useParams, useRouter } from "next/navigation";
 import { useState } from "react";
 import { Button, Field, Notice, Panel, Select, Textarea } from "@/components/ui";
 import { errorText, labApi, useLab, useLabMutation } from "../../../context";
-import { ageText, can, fmtDate, type Patient, sexLabel } from "../../../model";
+import { Money } from "@/components/lab";
+import {
+  ageText,
+  can,
+  currencyLabel,
+  fmtDate,
+  invoiceStatusLabel,
+  invoiceTone,
+  type OrderRow,
+  orderStatusLabel,
+  type Paged,
+  type Patient,
+  sexLabel,
+  Tag,
+} from "../../../model";
 import { PatientDialog } from "../patient-form";
 
 interface Medical {
@@ -61,7 +75,14 @@ export default function PatientPage() {
             {p.sex && ` ، ${sexLabel[p.sex]}`}
           </p>
         </div>
-        {can(c.access, "patients.update") && <Button onClick={() => setEditing(true)}>تعديل البيانات</Button>}
+        <div className="flex flex-wrap gap-2">
+          {can(c.access, "patients.update") && <Button onClick={() => setEditing(true)}>تعديل البيانات</Button>}
+          {can(c.access, "orders.create") && (
+            <Link href={`/orders/new?patientId=${p.id}`} className="inline-flex items-center rounded-md bg-cobalt px-3.5 py-2 text-sm font-medium text-white hover:bg-cobalt-ink">
+              طلب جديد
+            </Link>
+          )}
+        </div>
       </div>
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
@@ -79,6 +100,8 @@ export default function PatientPage() {
         </Panel>
         {can(c.access, "patients.medical") ? <MedicalPanel id={p.id} female={p.sex === "FEMALE"} /> : null}
       </div>
+
+      {can(c.access, "orders.read") && <OrdersPanel id={p.id} />}
 
       {can(c.access, "patients.notes.read") && <NotesPanel id={p.id} canWrite={can(c.access, "patients.notes.write")} />}
 
@@ -251,6 +274,40 @@ function NotesPanel({ id, canWrite }: { id: string; canWrite: boolean }) {
           </ul>
         )}
       </div>
+    </Panel>
+  );
+}
+
+function OrdersPanel({ id }: { id: string }) {
+  const c = useLab();
+  const cur = currencyLabel(c.lab.currency);
+  const list = useQuery({ queryKey: ["orders", "patient", id], queryFn: () => labApi.get<Paged<OrderRow>>(`/v1/orders?patientId=${id}&pageSize=20`) });
+  return (
+    <Panel title="الطلبات">
+      {list.isPending ? (
+        <p className="px-4 py-4 text-sm text-ink-3">جاري التحميل…</p>
+      ) : list.isError ? (
+        <p className="px-4 py-4 text-sm text-crit">{errorText(list.error)}</p>
+      ) : list.data.items.length === 0 ? (
+        <p className="px-4 py-4 text-sm text-ink-2">مفيش طلبات للمريض ده.</p>
+      ) : (
+        <ul className="divide-y divide-line-2">
+          {list.data.items.map((o) => (
+            <li key={o.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2.5 text-sm">
+              <Link href={`/orders/${o.id}`} className="font-mono text-xs font-medium text-cobalt-ink hover:underline" dir="ltr">
+                {o.orderNo}
+              </Link>
+              <span className="text-ink-3">{fmtDate(o.createdAt)}</span>
+              <span className="text-ink-2">{o.branch.nameAr}</span>
+              <Tag tone={o.status === "CANCELLED" ? "quiet" : "info"}>{orderStatusLabel[o.status]}</Tag>
+              <span className="ms-auto flex items-center gap-2">
+                <Money amount={o.total} currency={cur} />
+                {o.invoice && <Tag tone={invoiceTone[o.invoice.status]}>{invoiceStatusLabel[o.invoice.status]}</Tag>}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
     </Panel>
   );
 }

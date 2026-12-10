@@ -30,8 +30,8 @@ function csrfToken(refetch = false): Promise<string> {
   return csrf;
 }
 
-async function send(method: Method, path: string, body: unknown, freshCsrf: boolean): Promise<Response> {
-  const headers: Record<string, string> = { Accept: "application/json" };
+async function send(method: Method, path: string, body: unknown, freshCsrf: boolean, extra: Record<string, string> = {}): Promise<Response> {
+  const headers: Record<string, string> = { Accept: "application/json", ...extra };
   if (body !== undefined) headers["Content-Type"] = "application/json";
   if (method !== "GET") headers["x-csrf-token"] = await csrfToken(freshCsrf);
   return fetch(`/api${path}`, {
@@ -63,13 +63,13 @@ export function createApi(refreshPath: string | null) {
     return refreshing;
   };
 
-  async function call<T>(method: Method, path: string, body?: unknown): Promise<T> {
-    let res = await send(method, path, body, false);
+  async function call<T>(method: Method, path: string, body?: unknown, extra?: Record<string, string>): Promise<T> {
+    let res = await send(method, path, body, false, extra);
     if (res.status === 403) {
       const err = await toError(res.clone());
-      if (err.code === "CSRF_INVALID") res = await send(method, path, body, true);
+      if (err.code === "CSRF_INVALID") res = await send(method, path, body, true, extra);
     }
-    if (res.status === 401 && path !== refreshPath && (await refresh())) res = await send(method, path, body, false);
+    if (res.status === 401 && path !== refreshPath && (await refresh())) res = await send(method, path, body, false, extra);
     if (!res.ok) throw await toError(res);
     if (res.status === 204) return undefined as T;
     return (await res.json()) as T;
@@ -77,7 +77,9 @@ export function createApi(refreshPath: string | null) {
 
   return {
     get: <T>(path: string) => call<T>("GET", path),
-    post: <T = void>(path: string, body?: unknown) => call<T>("POST", path, body ?? {}),
+    /** `idempotencyKey`: the same key sent again returns the first result instead of acting twice. */
+    post: <T = void>(path: string, body?: unknown, idempotencyKey?: string) =>
+      call<T>("POST", path, body ?? {}, idempotencyKey ? { "Idempotency-Key": idempotencyKey } : undefined),
     put: <T = void>(path: string, body: unknown) => call<T>("PUT", path, body),
     patch: <T = void>(path: string, body: unknown) => call<T>("PATCH", path, body),
     delete: <T = void>(path: string) => call<T>("DELETE", path),

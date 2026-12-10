@@ -317,3 +317,169 @@ export function ageBand(min: number | null, max: number | null): string {
 
 /** Egyptian pound amounts as typed; the API returns exact strings, shown as they are. */
 export const egp = (v: string) => `${v} ج.م`;
+
+// ---- orders and money ----
+
+export type OrderStatus = "DRAFT" | "REGISTERED" | "AWAITING_COLLECTION" | "COLLECTED" | "IN_PROGRESS" | "PARTIALLY_RELEASED" | "RELEASED" | "CANCELLED";
+export const orderStatusLabel: Record<OrderStatus, string> = {
+  DRAFT: "مسودة",
+  REGISTERED: "متسجل",
+  AWAITING_COLLECTION: "مستني سحب العينة",
+  COLLECTED: "العينة اتسحبت",
+  IN_PROGRESS: "تحت الشغل",
+  PARTIALLY_RELEASED: "نتايج طلعت جزئياً",
+  RELEASED: "النتايج طلعت",
+  CANCELLED: "ملغي",
+};
+export type InvoiceStatus = "DRAFT" | "ISSUED" | "PARTIALLY_PAID" | "PAID" | "VOID" | "REFUNDED";
+export const invoiceStatusLabel: Record<InvoiceStatus, string> = {
+  DRAFT: "مسودة",
+  ISSUED: "مش مدفوعة",
+  PARTIALLY_PAID: "مدفوعة جزئياً",
+  PAID: "مدفوعة",
+  VOID: "ملغية",
+  REFUNDED: "اترجعت فلوسها",
+};
+export const invoiceTone: Record<InvoiceStatus, "quiet" | "ok" | "warn" | "crit" | "info"> = {
+  DRAFT: "quiet",
+  ISSUED: "warn",
+  PARTIALLY_PAID: "warn",
+  PAID: "ok",
+  VOID: "quiet",
+  REFUNDED: "quiet",
+};
+export type PayMethod = "CASH" | "CARD" | "MOBILE_WALLET" | "BANK_TRANSFER" | "INSTAPAY" | "ONLINE_GATEWAY";
+export const payMethodLabel: Record<PayMethod, string> = {
+  CASH: "كاش",
+  CARD: "فيزا / كارت",
+  MOBILE_WALLET: "محفظة موبايل",
+  BANK_TRANSFER: "تحويل بنكي",
+  INSTAPAY: "إنستاباي",
+  ONLINE_GATEWAY: "دفع أونلاين",
+};
+export type Priority = "ROUTINE" | "URGENT" | "STAT";
+export const priorityLabel: Record<Priority, string> = { ROUTINE: "عادي", URGENT: "مستعجل", STAT: "طارئ" };
+
+export interface OrderRow {
+  id: string;
+  orderNo: string;
+  status: OrderStatus;
+  priority: Priority;
+  createdAt: string;
+  total: string;
+  items: number;
+  branch: { id: string; code: string; nameAr: string };
+  patient: { id: string; patientNo: string; fullNameAr: string; phone: string | null };
+  invoice: { id: string; status: InvoiceStatus; balanceDue: string } | null;
+}
+
+export interface Refund {
+  id: string;
+  amount: string;
+  reason: string;
+  status: "REQUESTED" | "APPROVED" | "REJECTED" | "PROCESSED";
+  createdAt: string;
+  processedAt: string | null;
+  requestedById: string;
+}
+export interface Payment {
+  id: string;
+  paymentNo: string;
+  method: PayMethod;
+  amount: string;
+  status: "PENDING" | "SUCCEEDED" | "FAILED" | "REFUNDED" | "PARTIALLY_REFUNDED" | "CANCELLED";
+  paidAt: string | null;
+  providerRef: string | null;
+  receivedBy: { id: string; fullNameAr: string } | null;
+  refunds: Refund[];
+  refundable: string;
+}
+export interface OrderDetail {
+  id: string;
+  orderNo: string;
+  status: OrderStatus;
+  priority: Priority;
+  source: string;
+  clinicalNotes: string | null;
+  currency: string;
+  createdAt: string;
+  cancelledAt: string | null;
+  cancelReason: string | null;
+  createdBy: string | null;
+  branch: { id: string; code: string; nameAr: string; nameEn: string; addressAr: string; phone: string | null };
+  patient: { id: string; patientNo: string; fullNameAr: string; fullNameEn: string | null; sex: Sex | null; birthDate: string | null; phone: string | null };
+  subtotal: string;
+  discountTotal: string;
+  total: string;
+  items: {
+    id: string;
+    testId: string | null;
+    packageId: string | null;
+    nameAr: string;
+    nameEn: string;
+    unitPrice: string;
+    discount: string;
+    status: string;
+    tests: { id: string; nameAr: string; nameEn: string; status: string }[];
+  }[];
+  invoice: {
+    id: string;
+    invoiceNo: string;
+    status: InvoiceStatus;
+    subtotal: string;
+    discountTotal: string;
+    total: string;
+    amountPaid: string;
+    balanceDue: string;
+    issuedAt: string | null;
+    voidedAt: string | null;
+    payments: Payment[];
+  } | null;
+  overPlanLimit?: boolean;
+}
+
+/** A fresh key per action attempt, so a double click or a retry is recorded once (Idempotency-Key). */
+export const newKey = () => (typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `k${Date.now()}${Math.random().toString(36).slice(2)}`);
+
+/** How the lab's currency is written next to an amount. */
+export const currencyLabel = (code: string) => ({ EGP: "ج.م", SAR: "ر.س", AED: "د.إ", USD: "$" })[code] ?? code;
+
+export interface CashTotals {
+  payments: { method: PayMethod; count: number; amount: string }[];
+  cashIn: string;
+  cashRefunds: string;
+  expectedCash: string;
+}
+export interface CashSession {
+  id: string;
+  branchId: string;
+  status: "OPEN" | "CLOSED" | "RECONCILED";
+  openingFloat: string;
+  expectedCash: string | null;
+  countedCash: string | null;
+  variance: string | null;
+  openedAt: string;
+  closedAt: string | null;
+  notes: string | null;
+  openedBy: { id: string; fullNameAr: string };
+  closedBy: { id: string; fullNameAr: string } | null;
+}
+export interface RefundRow {
+  id: string;
+  amount: string;
+  reason: string;
+  status: Refund["status"];
+  createdAt: string;
+  processedAt: string | null;
+  requestedBy: { id: string; fullNameAr: string };
+  approvedBy: { id: string; fullNameAr: string } | null;
+  payment: {
+    id: string;
+    paymentNo: string;
+    method: PayMethod;
+    amount: string;
+    invoice: { invoiceNo: string; branchId: string; order: { id: string; orderNo: string; patient: { fullNameAr: string; patientNo: string } } | null };
+  };
+}
+/** Today in the lab's time zone, as YYYY-MM-DD. */
+export const labToday = (timeZone: string) => new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
