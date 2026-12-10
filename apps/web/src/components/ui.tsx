@@ -1,4 +1,4 @@
-import type { ButtonHTMLAttributes, InputHTMLAttributes, ReactNode, SelectHTMLAttributes } from "react";
+import { cloneElement, isValidElement, useId, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactElement, type ReactNode, type SelectHTMLAttributes } from "react";
 
 /** Small, unstyled-by-default building blocks shared by every LabFlow surface. */
 
@@ -26,13 +26,24 @@ export function Button({ tone = "quiet", busy, children, className = "", ...rest
 const inputCls =
   "w-full rounded-md border border-line bg-paper px-3 py-2 text-[15px] text-ink placeholder:text-ink-3 aria-[invalid=true]:border-crit";
 
+/** Label wraps the control; the hint or error is its description (aria-describedby), not part of its name. */
 export function Field({ label, hint, error, children }: { label: string; hint?: string; error?: string; children: ReactNode }) {
+  const msgId = useId();
+  const msg = error ?? hint;
+  const control =
+    msg && isValidElement(children) ? cloneElement(children as ReactElement<{ "aria-describedby"?: string }>, { "aria-describedby": msgId }) : children;
   return (
-    <label className="block">
-      <span className="mb-1 block text-sm font-medium text-ink-2">{label}</span>
-      {children}
-      {error ? <span className="mt-1 block text-sm text-crit">{error}</span> : hint ? <span className="mt-1 block text-xs text-ink-3">{hint}</span> : null}
-    </label>
+    <div>
+      <label className="block">
+        <span className="mb-1 block text-sm font-medium text-ink-2">{label}</span>
+        {control}
+      </label>
+      {msg && (
+        <span id={msgId} className={`mt-1 block ${error ? "text-sm text-crit" : "text-xs text-ink-3"}`}>
+          {msg}
+        </span>
+      )}
+    </div>
   );
 }
 

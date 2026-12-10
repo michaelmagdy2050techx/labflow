@@ -4,6 +4,7 @@ import { SubscriptionsService } from '../../src/platform/subscriptions.service.j
 import { createTestApp, type TestApp } from '../helpers/app.js';
 import { HostClient } from '../helpers/http.js';
 import { platformClient } from '../helpers/platform.js';
+import { emailCode, unusedVerification } from '../helpers/registration.js';
 import { seedBranch } from '../helpers/tenants.js';
 
 const DAY = 86_400_000;
@@ -21,6 +22,7 @@ const registration = (slug: string, planCode: string) => ({
   },
   owner: { fullNameAr: 'صاحب المعمل', email: `owner@${slug}.test`, phone: '01098765432', password: 'owner password 123' },
   planCode,
+  emailVerification: unusedVerification,
   acceptTerms: true as const,
 });
 
@@ -114,7 +116,8 @@ describe('tenant registration, subscription and lifecycle', () => {
 
     it('registers a lab as pending; its host does not exist yet', async () => {
       const site = new HostClient(t.app, MARKETING);
-      const r = await site.post('/api/v1/public/registrations', registration(slug, PLAN));
+      const body = registration(slug, PLAN);
+      const r = await site.post('/api/v1/public/registrations', { ...body, emailVerification: await emailCode(t, site, body.owner.email) });
       expect(r.status).toBe(201);
       expect((await site.post('/api/v1/public/registrations', registration(slug, PLAN))).body.error.code).toBe('SLUG_TAKEN');
       expect((await site.get(`/api/v1/public/registrations/slug-availability?slug=${slug}`)).body.available).toBe(false);
@@ -175,7 +178,8 @@ describe('tenant registration, subscription and lifecycle', () => {
 
     beforeAll(async () => {
       const site = new HostClient(t.app, MARKETING);
-      await site.post('/api/v1/public/registrations', registration(slug, PLAN));
+      const body = registration(slug, PLAN);
+      await site.post('/api/v1/public/registrations', { ...body, emailVerification: await emailCode(t, site, body.owner.email) });
       tenantId = (await tenantBySlug(slug)).id;
       await admin.post(`/api/v1/platform/tenants/${tenantId}/approve`, {});
       await admin.put('/api/v1/platform/settings/billing', { pastDueDays: 3, graceDays: 7, invoiceLeadDays: 7, invoiceDueDays: 7, taxRatePercent: '14' });

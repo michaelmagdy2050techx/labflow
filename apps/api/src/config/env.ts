@@ -42,6 +42,20 @@ export const envSchema = z
     COOKIE_SECURE: bool.optional(),
     /** Run the subscription lifecycle job in this process (one instance is elected by a Redis lock). */
     RUN_SCHEDULER: bool.default(true),
+    /** Product name used in outgoing messages (temporary platform name; never a tenant's name). */
+    PLATFORM_NAME: z.string().min(1).default('LabFlow'),
+    /**
+     * Outgoing email. `smtp` works with any SMTP provider (including free tiers); `log` writes messages,
+     * codes included, to the server log instead of sending them: development and tests only.
+     */
+    MAIL_DRIVER: z.enum(['log', 'smtp']).default('log'),
+    SMTP_HOST: z.string().optional(),
+    SMTP_PORT: z.coerce.number().int().positive().default(587),
+    /** true = TLS from the first byte (usually port 465); false = STARTTLS upgrade (usually 587). */
+    SMTP_SECURE: bool.default(false),
+    SMTP_USER: z.string().optional(),
+    SMTP_PASSWORD: z.string().optional(),
+    MAIL_FROM: z.string().optional(),
     /** Seconds a resolved host stays cached. */
     TENANT_CACHE_TTL_SECONDS: z.coerce.number().int().min(0).default(60),
   })
@@ -51,6 +65,13 @@ export const envSchema = z
     }
     if (env.PLATFORM_HOST === env.TENANT_BASE_DOMAIN) {
       ctx.addIssue({ code: 'custom', path: ['PLATFORM_HOST'], message: 'must differ from TENANT_BASE_DOMAIN' });
+    }
+    if (env.NODE_ENV === 'production' && env.MAIL_DRIVER === 'log') {
+      ctx.addIssue({ code: 'custom', path: ['MAIL_DRIVER'], message: 'log prints verification codes to the server log and is refused in production; use smtp' });
+    }
+    if (env.MAIL_DRIVER === 'smtp') {
+      for (const k of ['SMTP_HOST', 'MAIL_FROM'] as const) if (!env[k]) ctx.addIssue({ code: 'custom', path: [k], message: 'required when MAIL_DRIVER=smtp' });
+      if (!!env.SMTP_USER !== !!env.SMTP_PASSWORD) ctx.addIssue({ code: 'custom', path: ['SMTP_PASSWORD'], message: 'SMTP_USER and SMTP_PASSWORD go together' });
     }
     if (env.NODE_ENV === 'production' && env.COOKIE_SECURE === false) {
       ctx.addIssue({ code: 'custom', path: ['COOKIE_SECURE'], message: 'cannot be false in production' });

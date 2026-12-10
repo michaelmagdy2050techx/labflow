@@ -11,6 +11,7 @@ import { ZodPipe } from '../common/zod.pipe.js';
 import { hashPassword, passwordProblem } from '../crypto/passwords.js';
 import { PlatformDb } from '../database/platform-db.service.js';
 import { serializePlan } from '../platform/plans.controller.js';
+import { EmailOtpService } from '../messaging/email-otp.service.js';
 import { MarketingRoute } from '../tenancy/surface.js';
 
 /** Labels a lab may not take: they collide with platform hosts or invite impersonation. */
@@ -56,9 +57,13 @@ const RegistrationBody = z
       })
       .strict(),
     planCode: z.string().regex(/^[A-Z][A-Z0-9_]{1,30}$/),
+    /** From POST registrations/email-verification, sent to owner.email. */
+    emailVerification: z.object({ id: z.uuid(), code: z.string().trim().regex(/^\d{6}$/, 'الكود 6 أرقام') }).strict(),
     acceptTerms: z.literal(true, { message: 'لازم توافق على الشروط وسياسة الخصوصية واتفاقية معالجة البيانات' }),
   })
   .strict();
+
+const VerificationBody = z.object({ email: z.email('اكتب إيميل صحيح').max(200).transform((v) => v.toLowerCase()) }).strict();
 
 /** Product site: plans and new-lab registration. A registration waits for platform approval. */
 @ApiTags('public')
@@ -70,6 +75,7 @@ export class RegistrationController {
     private readonly db: PlatformDb,
     private readonly rateLimit: RateLimitService,
     private readonly audit: AuditService,
+    private readonly emailOtp: EmailOtpService,
   ) {}
 
   @Get('plans')
@@ -91,6 +97,14 @@ export class RegistrationController {
     return { available: taken === 0, slug: parsed.data };
   }
 
+  /** Step 1: email the owner a 6-digit code. Says nothing about whether the email is already known. */
+  @Post('registrations/email-verification')
+  @HttpCode(201)
+  sendCode(@Body(new ZodPipe(VerificationBody)) b: z.infer<typeof VerificationBody>, @Meta() meta: RequestMeta) {
+    return this.emailOtp.send('REGISTRATION', b.email, meta.ip ?? null);
+  }
+
+  /** Step 2: the full application, accepted only with the code sent to owner.email. */
   @Post('registrations')
   @HttpCode(201)
   async register(@Body(new ZodPipe(RegistrationBody)) b: z.infer<typeof RegistrationBody>, @Meta() meta: RequestMeta) {
@@ -100,6 +114,9 @@ export class RegistrationController {
     const plan = await this.db.subscriptionPlan.findFirst({ where: { code: b.planCode, isActive: true, isPublic: true } });
     if (!plan) throw AppError.badRequest('PLAN_NOT_AVAILABLE', 'الباقة دي مش متاحة.');
     if (await this.db.tenant.count({ where: { slug: b.lab.slug } })) throw AppError.conflict('SLUG_TAKEN', 'الاسم المختصر ده مستخدم.');
+    // Last, so a code is not burnt by an application that fails for another reason.
+    await this.emailOtp.consume(b.emailVerification.id, 'REGISTRATION', b.owner.email, b.emailVerification.code);
+    const verifiedAt = new Date().toISOString();
 
     const passwordHash = await hashPassword(b.owner.password);
     const tenant = await this.db.$transaction(async (tx) => {
@@ -123,7 +140,8 @@ export class RegistrationController {
         data: [
           { tenantId: t.id, key: 'registration.requestedPlanCode', value: b.planCode },
           { tenantId: t.id, key: 'registration.city', value: b.lab.city },
-          { tenantId: t.id, key: 'registration.termsAcceptedAt', value: new Date().toISOString() },
+          { tenantId: t.id, key: 'registration.termsAcceptedAt', value: verifiedAt },
+          { tenantId: t.id, key: 'registration.ownerEmailVerifiedAt', value: verifiedAt },
           { tenantId: t.id, key: 'registration.ip', value: meta.ip ?? '' },
         ],
       });

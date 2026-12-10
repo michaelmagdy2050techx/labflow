@@ -51,10 +51,11 @@ async function toError(res: Response): Promise<ApiError> {
  * One API "scope" per signed-in audience. `refreshPath` is the endpoint that rotates this audience's
  * refresh cookie; a 401 triggers a single refresh attempt, then the original call is retried once.
  */
-export function createApi(refreshPath: string) {
+export function createApi(refreshPath: string | null) {
   let refreshing: Promise<boolean> | null = null;
 
   const refresh = () => {
+    if (!refreshPath) return Promise.resolve(false);
     refreshing ??= send("POST", refreshPath, undefined, false)
       .then((r) => r.ok)
       .catch(() => false)
@@ -84,3 +85,5 @@ export function createApi(refreshPath: string) {
 }
 
 export const platformApi = createApi("/v1/platform/auth/refresh");
+/** Unauthenticated calls (product site). */
+export const publicApi = createApi(null);

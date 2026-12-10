@@ -13,7 +13,7 @@ export default function Landing() {
         <nav className="flex items-center gap-1 text-sm sm:gap-4">
           <a href="#plans" className="hidden px-2 py-1 text-ink-2 hover:text-ink sm:inline">الباقات</a>
           <Link href="/admin" className="px-2 py-1 text-ink-2 hover:text-ink">دخول المعامل</Link>
-          <a href="#register" className="rounded-md bg-cobalt px-3 py-2 font-medium text-white hover:bg-cobalt-ink">سجّل معملك</a>
+          <a href="/register" className="rounded-md bg-cobalt px-3 py-2 font-medium text-white hover:bg-cobalt-ink">سجّل معملك</a>
         </nav>
       </header>
 
@@ -25,7 +25,7 @@ export default function Landing() {
           LabFlow بيشغّل الحجز والزيارات المنزلية والاستلام والنتايج والاعتماد والفواتير في مكان واحد، ولكل معمل موقعه وهويته وبياناته المعزولة.
         </p>
         <div className="mt-8 flex flex-wrap gap-3">
-          <a href="#register" className="rounded-md bg-cobalt px-5 py-3 font-medium text-white hover:bg-cobalt-ink">ابدأ تجربة 14 يوم</a>
+          <a href="/register" className="rounded-md bg-cobalt px-5 py-3 font-medium text-white hover:bg-cobalt-ink">سجّل معملك وجرّب</a>
           <Link href="/admin" className="rounded-md border border-line px-5 py-3 font-medium hover:bg-bench">شوف لوحة المعمل</Link>
         </div>
 
@@ -63,7 +63,7 @@ export default function Landing() {
                   </li>
                 ))}
               </ul>
-              <a href="#register" className={`mt-6 rounded-md px-4 py-2.5 text-center font-medium ${p.featured ? "bg-cobalt text-white hover:bg-cobalt-ink" : "border border-line hover:bg-bench"}`}>
+              <a href="/register" className={`mt-6 rounded-md px-4 py-2.5 text-center font-medium ${p.featured ? "bg-cobalt text-white hover:bg-cobalt-ink" : "border border-line hover:bg-bench"}`}>
                 اختار {p.name}
               </a>
             </div>
