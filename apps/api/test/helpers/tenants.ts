@@ -33,3 +33,28 @@ export async function seedBranch(db: PlatformDb, tenantId: string, code: string)
     select: { id: true },
   });
 }
+
+export async function seedStaff(
+  db: PlatformDb,
+  tenantId: string,
+  opts: { email?: string; phone?: string; password: string; isActive?: boolean; isOwner?: boolean },
+): Promise<{ id: string }> {
+  const { hashPassword } = await import('../../src/crypto/passwords.js');
+  return db.user.create({
+    data: {
+      tenantId,
+      email: opts.email ?? null,
+      phone: opts.phone ?? null,
+      passwordHash: await hashPassword(opts.password),
+      fullNameAr: 'موظف اختبار',
+      isActive: opts.isActive ?? true,
+      isOwner: opts.isOwner ?? false,
+    },
+    select: { id: true },
+  });
+}
+
+export async function seedPlatformUser(db: PlatformDb, email: string, password: string): Promise<{ id: string }> {
+  const { hashPassword } = await import('../../src/crypto/passwords.js');
+  return db.platformUser.create({ data: { email, passwordHash: await hashPassword(password), fullName: 'Platform Tester', role: 'SUPER_ADMIN' }, select: { id: true } });
+}

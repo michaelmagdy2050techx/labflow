@@ -13,7 +13,8 @@
     "db:generate": "prisma generate",
     "db:migrate": "prisma migrate dev",
     "db:deploy": "prisma migrate deploy",
-    "db:seed": "prisma db seed"
+    "db:seed": "prisma db seed",
+    "cli:create-platform-user": "tsx src/cli/create-platform-user.ts"
   },
   "devDependencies": {
     "@nestjs/cli": "^12.0.15",

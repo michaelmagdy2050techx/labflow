@@ -34,6 +34,11 @@ export const envSchema = z
     MASTER_ENCRYPTION_KEY: z.string().refine((v) => Buffer.from(v, 'base64').length === 32, {
       message: 'must be 32 bytes encoded as base64 (openssl rand -base64 32)',
     }),
+    JWT_ACCESS_TTL_SECONDS: z.coerce.number().int().positive().default(900),
+    /** Platform console session (docs/11 §2: 8 h). */
+    PLATFORM_REFRESH_TTL_SECONDS: z.coerce.number().int().positive().default(8 * 3600),
+    /** Lab staff session (12 h). */
+    STAFF_REFRESH_TTL_SECONDS: z.coerce.number().int().positive().default(12 * 3600),
     COOKIE_SECURE: bool.optional(),
     /** Seconds a resolved host stays cached. */
     TENANT_CACHE_TTL_SECONDS: z.coerce.number().int().min(0).default(60),

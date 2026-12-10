@@ -2,8 +2,10 @@ import { Controller, Get } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
 import { PlatformDb } from '../database/platform-db.service.js';
 import { RedisService } from '../redis/redis.module.js';
+import { Public } from '../auth/guards.js';
 import { AnyHost } from '../tenancy/surface.js';
 
+@Public()
 @ApiTags('health')
 @AnyHost()
 @Controller('health')

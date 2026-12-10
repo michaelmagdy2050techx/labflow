@@ -1,5 +1,6 @@
 import { Controller, Get } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
+import { Public } from '../auth/guards.js';
 import { AppError } from '../common/app-error.js';
 import { TenantDb } from '../database/tenant-db.service.js';
 import { TenantRoute } from '../tenancy/surface.js';
@@ -21,6 +22,7 @@ export interface PublicTenantProfile {
 }
 
 /** Public identity of the lab behind the current host: what the tenant website and apps render. */
+@Public()
 @ApiTags('tenant')
 @TenantRoute()
 @Controller('v1/tenant/profile')

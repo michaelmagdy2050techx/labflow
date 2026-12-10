@@ -25,7 +25,8 @@
 | Doctor | Email/phone + password | TOTP or OTP | 12 h |
 | Patient | Phone + OTP (WhatsApp → SMS fallback) | — (OTP is the factor) | 30 days refresh, 15 min access |
 
-- Access tokens: short-lived JWT (EdDSA), claims `sub, tid, typ, sid, perms_v` (permissions version, so role
+- Access tokens: short-lived JWT (HS256 with a server-side secret: only the API issues and verifies them;
+  switch to EdDSA if another service must verify tokens), audience per actor type, claims `sub, tid, typ, sid, perms_v` (permissions version, so role
   changes take effect immediately via a cache check).
 - Refresh tokens: opaque, stored hashed, **rotated on every use**; reuse of a rotated token revokes the whole
   session family and alerts the user.
