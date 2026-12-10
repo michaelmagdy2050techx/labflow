@@ -13,6 +13,8 @@ import { RbacModule } from './rbac/rbac.module.js';
 import { MessagingModule } from './messaging/messaging.module.js';
 import { PlatformModule } from './platform/platform.module.js';
 import { LabModule } from './lab/lab.module.js';
+import { PatientsModule } from './patients/patients.module.js';
+import { CatalogModule } from './catalog/catalog.module.js';
 import { RegistrationController } from './public/registration.controller.js';
 import { RedisModule } from './redis/redis.module.js';
 import { TenancyModule } from './tenancy/tenancy.module.js';
@@ -24,7 +26,7 @@ export class AppModule {
   static register(env: Env): DynamicModule {
     return {
       module: AppModule,
-      imports: [ConfigModule.forRoot(env), DatabaseModule, RedisModule, CryptoModule, AuditModule, TenancyModule, AuthModule, EntitlementsModule, RbacModule, MessagingModule, PlatformModule, LabModule],
+      imports: [ConfigModule.forRoot(env), DatabaseModule, RedisModule, CryptoModule, AuditModule, TenancyModule, AuthModule, EntitlementsModule, RbacModule, MessagingModule, PlatformModule, LabModule, PatientsModule, CatalogModule],
       controllers: [HealthController, TenantProfileController, RegistrationController, TenantSubscriptionController],
       providers: [{ provide: APP_FILTER, useClass: HttpExceptionFilter }],
     };
