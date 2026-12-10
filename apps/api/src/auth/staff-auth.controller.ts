@@ -18,12 +18,14 @@ import { RequestContextStore } from '../tenancy/tenant-context.js';
 import type { StaffPrincipal } from './auth.types.js';
 import { clearAuthCookies, COOKIES, setAuthCookies } from './cookies.js';
 import { CurrentStaff, Public } from './guards.js';
+import { RbacService } from '../rbac/rbac.service.js';
 import { MfaService } from './mfa.service.js';
 import { SessionService } from './session.service.js';
 import { TokenService } from './token.service.js';
 
 const LoginBody = z.object({ identifier: z.string().trim().min(3).max(200), password: z.string().min(1).max(200) }).strict();
 const CodeBody = z.object({ challengeToken: z.string().min(1).max(2000), code: z.string().regex(/^\d{6}$/, 'الكود 6 أرقام') }).strict();
+const ChallengeBody = z.object({ challengeToken: z.string().min(1).max(2000) }).strict();
 const EnrollConfirmBody = z.object({ code: z.string().regex(/^\d{6}$/, 'الكود 6 أرقام') }).strict();
 
 const badCredentials = (): AppError => AppError.unauthorized('INVALID_CREDENTIALS', 'بيانات الدخول غلط');
@@ -43,6 +45,7 @@ export class StaffAuthController {
     private readonly tokens: TokenService,
     private readonly sessions: SessionService,
     private readonly mfa: MfaService,
+    private readonly rbac: RbacService,
     private readonly box: SecretBox,
     private readonly audit: AuditService,
     private readonly rateLimit: RateLimitService,
@@ -70,6 +73,11 @@ export class StaffAuthController {
       const challengeToken = await this.tokens.signChallenge({ sub: user.id, kind: 'staff', tid: tenantId, purpose: 'mfa_verify' });
       return { status: 'mfa_required', challengeToken };
     }
+    // Owners and holders of management roles must turn on two-step verification before their first session (docs/09).
+    if ((await this.rbac.forUser(tenantId, user.id)).requiresMfa) {
+      const challengeToken = await this.tokens.signChallenge({ sub: user.id, kind: 'staff', tid: tenantId, purpose: 'mfa_enroll' });
+      return { status: 'mfa_enrollment_required', challengeToken };
+    }
     return this.signIn(tenantId, user.id, meta, res, false);
   }
 
@@ -91,6 +99,42 @@ export class StaffAuthController {
     }
     await this.mfa.consumeChallenge(c.jti);
     return this.signIn(tenantId, user.id, meta, res, true);
+  }
+
+  /** Enrolment demanded at sign-in (status mfa_enrollment_required): start with the challenge token. */
+  @Public()
+  @Post('mfa/required-enroll')
+  @HttpCode(200)
+  async requiredEnroll(@Body(new ZodPipe(ChallengeBody)) body: z.infer<typeof ChallengeBody>) {
+    const tenantId = RequestContextStore.tenant().id;
+    const c = await this.enrollChallenge(body.challengeToken, tenantId);
+    const user = await this.db.read(tenantId, (db) => db.user.findUniqueOrThrow({ where: { id: c.sub }, select: { email: true, phone: true } }));
+    const profile = await this.db.read(tenantId, (db) => db.tenant.findUniqueOrThrow({ where: { id: tenantId }, select: { nameEn: true } }));
+    return this.mfa.startEnrollment(`staff-ch:${c.jti}`, user.email ?? user.phone ?? c.sub, profile.nameEn);
+  }
+
+  @Public()
+  @Post('mfa/required-enroll/confirm')
+  @HttpCode(200)
+  async requiredEnrollConfirm(@Body(new ZodPipe(CodeBody)) body: z.infer<typeof CodeBody>, @Meta() meta: RequestMeta, @Res({ passthrough: true }) res: Response) {
+    const tenantId = RequestContextStore.tenant().id;
+    const c = await this.enrollChallenge(body.challengeToken, tenantId);
+    const secret = await this.mfa.confirmEnrollment(`staff-ch:${c.jti}`, c.sub, 'staff', body.code);
+    await this.mfa.consumeChallenge(c.jti);
+    await this.db.tx(tenantId, async (db) => {
+      await db.user.update({ where: { id: c.sub }, data: { mfaEnabled: true, mfaSecretEnc: this.box.seal(secret, tenantScope(tenantId)) } });
+      await this.audit.record(tenantId, { actorType: 'STAFF', actorId: c.sub, action: 'auth.mfa_enrolled', entityType: 'User', entityId: c.sub, meta }, db);
+    });
+    return this.signIn(tenantId, c.sub, meta, res, true);
+  }
+
+  private async enrollChallenge(token: string, tenantId: string) {
+    const c = await this.tokens.verifyChallenge(token, 'staff');
+    if (!c || c.tid !== tenantId || c.purpose !== 'mfa_enroll') throw AppError.unauthorized('CHALLENGE_INVALID', 'سجل دخول من الأول.');
+    const user = await this.db.read(tenantId, (db) => db.user.findUnique({ where: { id: c.sub }, select: { isActive: true, mfaEnabled: true } }));
+    if (!user?.isActive) throw badCredentials();
+    if (user.mfaEnabled) throw AppError.unauthorized('CHALLENGE_INVALID', 'سجل دخول من الأول.');
+    return c;
   }
 
   /** Signed-in staff turn on TOTP for their own account. */

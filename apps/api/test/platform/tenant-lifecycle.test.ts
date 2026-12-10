@@ -5,6 +5,7 @@ import { createTestApp, type TestApp } from '../helpers/app.js';
 import { HostClient } from '../helpers/http.js';
 import { platformClient } from '../helpers/platform.js';
 import { emailCode, unusedVerification } from '../helpers/registration.js';
+import { staffSignIn } from '../helpers/staff.js';
 import { seedBranch } from '../helpers/tenants.js';
 
 const DAY = 86_400_000;
@@ -136,8 +137,10 @@ describe('tenant registration, subscription and lifecycle', () => {
       expect((await admin.post(`/api/v1/platform/tenants/${tenant.id}/approve`, {})).status).toBe(204);
       expect((await admin.post(`/api/v1/platform/tenants/${tenant.id}/approve`, {})).body.error.code).toBe('TENANT_NOT_PENDING');
 
-      const lab = new HostClient(t.app, `${slug}.lab.test`);
-      expect((await lab.post('/api/v1/auth/staff/login', { identifier: `owner@${slug}.test`, password: 'owner password 123' })).body.status).toBe('ok');
+      // the owner must turn on two-step verification at the first sign-in
+      const first = await new HostClient(t.app, `${slug}.lab.test`).post('/api/v1/auth/staff/login', { identifier: `owner@${slug}.test`, password: 'owner password 123' });
+      expect(first.body.status).toBe('mfa_enrollment_required');
+      const { c: lab } = await staffSignIn(t, `${slug}.lab.test`, `owner@${slug}.test`, 'owner password 123');
       const sub = await lab.get('/api/v1/subscription');
       expect(sub.body.tenantStatus).toBe('TRIAL');
       expect(sub.body.subscription.status).toBe('TRIALING');
@@ -183,8 +186,7 @@ describe('tenant registration, subscription and lifecycle', () => {
       tenantId = (await tenantBySlug(slug)).id;
       await admin.post(`/api/v1/platform/tenants/${tenantId}/approve`, {});
       await admin.put('/api/v1/platform/settings/billing', { pastDueDays: 3, graceDays: 7, invoiceLeadDays: 7, invoiceDueDays: 7, taxRatePercent: '14' });
-      lab = new HostClient(t.app, `${slug}.lab.test`);
-      await lab.post('/api/v1/auth/staff/login', { identifier: `owner@${slug}.test`, password: 'owner password 123' });
+      lab = (await staffSignIn(t, `${slug}.lab.test`, `owner@${slug}.test`, 'owner password 123')).c;
     });
 
     it('suspends the lab when the trial ends unpaid, but staff can still see why', async () => {

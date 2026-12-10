@@ -9,6 +9,7 @@ import { EntitlementService } from '../entitlements/entitlements.service.js';
 import type { LimitKey } from '../entitlements/feature-catalog.js';
 import type { BillingInterval, TenantStatus } from '../generated/prisma/enums.js';
 import { TenantResolver } from '../tenancy/tenant-resolver.service.js';
+import { RbacService } from '../rbac/rbac.service.js';
 import { BillingSettingsService } from './billing-settings.js';
 
 /** Suspensions the platform applies automatically, and lifts automatically when the cause is fixed. */
@@ -48,6 +49,7 @@ export class SubscriptionsService {
     private readonly entitlements: EntitlementService,
     private readonly resolver: TenantResolver,
     private readonly settings: BillingSettingsService,
+    private readonly rbac: RbacService,
     @InjectEnv() private readonly env: Env,
   ) {}
 
@@ -83,7 +85,9 @@ export class SubscriptionsService {
       await tx.subscription.create({
         data: { tenantId, planId: plan.id, status: 'TRIALING', interval: 'MONTHLY', currentPeriodStart: now, currentPeriodEnd: trialEndsAt, trialEndsAt },
       });
+      await this.rbac.assignOwners(tenantId, tx);
     });
+    await this.rbac.invalidate(tenantId);
     await this.audit.platform({ platformUserId: actor.platformUserId, action: 'tenant.approve', targetTenantId: tenantId, metadata: { plan: plan.code, trialDays } });
     await this.refresh(tenantId);
   }

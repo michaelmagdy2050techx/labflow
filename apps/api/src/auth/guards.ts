@@ -81,7 +81,7 @@ export class AuthGuard implements CanActivate {
       db.user.findUnique({ where: { id: claims.sub }, select: { id: true, isActive: true, isOwner: true } }),
     );
     if (!user?.isActive) return null;
-    return { kind: 'staff', tenantId, userId: user.id, sessionId: session.id, isOwner: user.isOwner, mfaVerified: !!session.mfaVerifiedAt };
+    return { kind: 'staff', tenantId, userId: user.id, sessionId: session.id, isOwner: user.isOwner, mfaVerified: !!session.mfaVerifiedAt, mfaVerifiedAt: session.mfaVerifiedAt ?? null };
   }
 }
 

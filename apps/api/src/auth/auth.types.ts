@@ -17,6 +17,8 @@ export interface StaffPrincipal {
   sessionId: string;
   isOwner: boolean;
   mfaVerified: boolean;
+  /** When this session last passed two-step verification; sensitive permissions need it within 12 h. */
+  mfaVerifiedAt: Date | null;
 }
 
 export type Principal = PlatformPrincipal | StaffPrincipal;

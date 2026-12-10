@@ -40,11 +40,15 @@ export class HostClient {
     return this.write('put', path, body, headers);
   }
 
+  patch(path: string, body?: object, headers: Record<string, string> = {}): Promise<request.Response> {
+    return this.write('patch', path, body, headers);
+  }
+
   delete(path: string, headers: Record<string, string> = {}): Promise<request.Response> {
     return this.write('delete', path, undefined, headers);
   }
 
-  private async write(method: 'post' | 'put' | 'delete', path: string, body: object | unknown[] | undefined, headers: Record<string, string>): Promise<request.Response> {
+  private async write(method: 'post' | 'put' | 'patch' | 'delete', path: string, body: object | unknown[] | undefined, headers: Record<string, string>): Promise<request.Response> {
     if (!this.csrf) {
       const r = await this.get('/api/v1/auth/csrf');
       this.csrf = r.body.csrfToken as string;
