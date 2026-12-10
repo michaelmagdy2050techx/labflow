@@ -73,7 +73,7 @@
   --color-warn-wash: var(--warn-wash);
   --color-crit: var(--crit);
   --color-crit-wash: var(--crit-wash);
-  --font-sans: "IBM Plex Sans Arabic", system-ui, sans-serif;
+  --font-sans: "Cairo", system-ui, sans-serif;
 }
 
 html {

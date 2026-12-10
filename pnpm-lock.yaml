@@ -10,8 +10,8 @@ importers:
 
   apps/web:
     dependencies:
-      '@fontsource/ibm-plex-sans-arabic':
-        specifier: ^5.2.0
+      '@fontsource/cairo':
+        specifier: ^5.3.1
         version: 5.3.1
       next:
         specifier: ^16.4.6
@@ -51,8 +51,8 @@ packages:
   '@emnapi/runtime@1.11.3':
     resolution: {integrity: sha512-Xz4Tpyki7XyrpbUK1jR1AhdAdaXyhhY4lZ3neLodmhpuWfy2PAQN5B46sAiU4liOXGLkHypn/qU+jvfWSCYYLA==}
 
-  '@fontsource/ibm-plex-sans-arabic@5.3.1':
-    resolution: {integrity: sha512-MGCFBnmbHH3AAsJCVVQE6MteuXGHhTub4RiRkgWog/Gqso7U1tGVQfH7Y6QgxKaF5am/b3i4g1wMvA/OpKuafw==}
+  '@fontsource/cairo@5.3.1':
+    resolution: {integrity: sha512-cjV/QYOluvnLPCMma+gsMsHvNCnz++q9sEZrJlm0BMKT0JY+2MMr6AaaWOufVQxKxLQD4oXwvxEg/g2gGPilRg==}
 
   '@img/colour@1.1.0':
     resolution: {integrity: sha512-Td76q7j57o/tLVdgS746cYARfSyxk8iEfRxewL9h4OMzYhbW4TAcppl0mT4eyqXddh6L/jwoM75mo7ixa/pCeQ==}
@@ -639,7 +639,7 @@ snapshots:
       tslib: 2.9.1
     optional: true
 
-  '@fontsource/ibm-plex-sans-arabic@5.3.1': {}
+  '@fontsource/cairo@5.3.1': {}
 
   '@img/colour@1.1.0':
     optional: true
