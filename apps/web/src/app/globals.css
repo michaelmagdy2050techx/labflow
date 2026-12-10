@@ -1,0 +1,113 @@
+@import "tailwindcss";
+
+/*
+  LabFlow tokens.
+  Neutrals are cool "bench" greys; the one primary is cobalt.
+  Tube-cap colours are a functional code (specimen container / status), never decoration.
+  Tenant branding overrides --brand at runtime from tenant settings; nothing here is tenant-specific.
+*/
+:root {
+  --bench: #f4f7f7;
+  --paper: #ffffff;
+  --ink: #15212b;
+  --ink-2: #4d5d67;
+  --ink-3: #7b8a93;
+  --line: #dde4e7;
+  --line-2: #eaeff1;
+  --cobalt: #1f4fa3;
+  --cobalt-ink: #163a78;
+  --cobalt-wash: #e8eef9;
+  --brand: var(--cobalt);
+
+  --cap-lavender: #8c7bc4;
+  --cap-red: #c2413a;
+  --cap-gold: #d6a21e;
+  --cap-sky: #5fa3d9;
+  --cap-grey: #8b959b;
+  --cap-green: #3b8a57;
+
+  --ok: #2f7d4f;
+  --ok-wash: #e6f3eb;
+  --warn: #a86d00;
+  --warn-wash: #fbf1dc;
+  --crit: #b3261e;
+  --crit-wash: #fbe7e5;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bench: #0f171d;
+    --paper: #152029;
+    --ink: #e7eef2;
+    --ink-2: #a9b7bf;
+    --ink-3: #7d8d96;
+    --line: #26343e;
+    --line-2: #1d2a33;
+    --cobalt: #7fa6ee;
+    --cobalt-ink: #a9c3f5;
+    --cobalt-wash: #1a2a45;
+    --ok: #6cc08d;
+    --ok-wash: #16301f;
+    --warn: #e2b04f;
+    --warn-wash: #33280f;
+    --crit: #f08a82;
+    --crit-wash: #3a1917;
+  }
+}
+
+@theme inline {
+  --color-bench: var(--bench);
+  --color-paper: var(--paper);
+  --color-ink: var(--ink);
+  --color-ink-2: var(--ink-2);
+  --color-ink-3: var(--ink-3);
+  --color-line: var(--line);
+  --color-line-2: var(--line-2);
+  --color-cobalt: var(--cobalt);
+  --color-cobalt-ink: var(--cobalt-ink);
+  --color-cobalt-wash: var(--cobalt-wash);
+  --color-brand: var(--brand);
+  --color-ok: var(--ok);
+  --color-ok-wash: var(--ok-wash);
+  --color-warn: var(--warn);
+  --color-warn-wash: var(--warn-wash);
+  --color-crit: var(--crit);
+  --color-crit-wash: var(--crit-wash);
+  --font-sans: "IBM Plex Sans Arabic", system-ui, sans-serif;
+}
+
+html {
+  background: var(--bench);
+  color: var(--ink);
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  background: var(--bench);
+  font-family: var(--font-sans);
+  font-size: 15px;
+  line-height: 1.6;
+  font-feature-settings: "tnum" 1;
+}
+
+:focus-visible {
+  outline: 2px solid var(--cobalt);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* The one orchestrated moment: a specimen travelling along the rack on the landing page. */
+@keyframes travel {
+  0% { inset-inline-start: 2%; }
+  100% { inset-inline-start: 92%; }
+}
+.travel { animation: travel 9s cubic-bezier(0.6, 0, 0.4, 1) infinite alternate; }
