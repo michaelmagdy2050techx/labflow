@@ -9,3 +9,6 @@ coverage
 .DS_Store
 apps/api/src/generated
 *.tsbuildinfo
+
+# local redis snapshots
+*.rdb
