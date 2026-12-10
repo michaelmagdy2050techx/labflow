@@ -80,6 +80,13 @@ export class EntitlementService implements OnModuleInit {
     }
   }
 
+  /** The plan limit as it applies now: disabled counts as 0, `null` limit means unlimited. */
+  async limitOf(tenantId: string, feature: LimitKey): Promise<bigint | null> {
+    const v = (await this.forTenant(tenantId)).features[feature];
+    if (!v?.enabled) return 0n;
+    return v.limit === null ? null : BigInt(v.limit);
+  }
+
   private async compute(tenantId: string): Promise<Effective> {
     const sub = await this.db.subscription.findFirst({
       where: { tenantId },

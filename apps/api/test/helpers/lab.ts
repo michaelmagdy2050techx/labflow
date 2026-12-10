@@ -13,13 +13,13 @@ export interface SeededLab {
 }
 
 /** An active lab with two branches, generous limits and a signed-in owner (two-step done). */
-export async function seedLab(t: TestApp, limits = { branches: 10, users: 50 }): Promise<SeededLab> {
+export async function seedLab(t: TestApp, limits: { branches: number; users: number; orders?: number } = { branches: 10, users: 50 }): Promise<SeededLab> {
   const lab = await seedTenant(t.platformDb);
   await seedStaff(t.platformDb, lab.id, { email: `owner@${lab.slug}.test`, password: 'owner password long', isOwner: true });
   await t.app.get(RbacService).assignOwners(lab.id);
   const a = await seedBranch(t.platformDb, lab.id, 'A');
   const b = await seedBranch(t.platformDb, lab.id, 'B');
-  for (const [featureKey, n] of [['limit.branches', limits.branches], ['limit.users', limits.users]] as const) {
+  for (const [featureKey, n] of [['limit.branches', limits.branches], ['limit.users', limits.users], ['limit.orders_monthly', limits.orders ?? 1000]] as const) {
     await t.platformDb.tenantEntitlementOverride.create({ data: { tenantId: lab.id, featureKey, enabled: true, limitValue: BigInt(n), reason: 'test' } });
   }
   const { c } = await staffSignIn(t, lab.host, `owner@${lab.slug}.test`, 'owner password long');
