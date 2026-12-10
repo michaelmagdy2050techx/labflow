@@ -1,5 +1,6 @@
 import { Body, Controller, Delete, Get, HttpCode, Param, ParseUUIDPipe, Post, Put, Query } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
+import { Decimal } from 'decimal.js';
 import { z } from 'zod';
 import { AuditService } from '../audit/audit.service.js';
 import type { PlatformPrincipal } from '../auth/auth.types.js';
@@ -45,6 +46,22 @@ export class TenantsController {
     private readonly entitlements: EntitlementService,
     private readonly audit: AuditService,
   ) {}
+
+  /** Counts for the console home: labs by status and money still owed on open invoices, per currency. */
+  @Get('overview')
+  async overview() {
+    const [byStatus, open] = await Promise.all([
+      this.db.tenant.groupBy({ by: ['status'], _count: { _all: true } }),
+      this.db.subscriptionInvoice.findMany({ where: { status: 'OPEN' }, select: { total: true, amountPaid: true, currency: true } }),
+    ]);
+    const owed = new Map<string, Decimal>();
+    for (const i of open) owed.set(i.currency, (owed.get(i.currency) ?? new Decimal(0)).add(i.total.toString()).sub(i.amountPaid.toString()));
+    return {
+      tenants: Object.fromEntries(byStatus.map((r) => [r.status, r._count._all])),
+      openInvoices: open.length,
+      outstanding: [...owed].map(([currency, amount]) => ({ currency, amount: money(amount) })),
+    };
+  }
 
   @Get('tenants')
   async list(@Query(new ZodPipe(ListQuery)) q: z.infer<typeof ListQuery>): Promise<Page<unknown>> {

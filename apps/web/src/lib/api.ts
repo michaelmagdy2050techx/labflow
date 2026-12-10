@@ -1,0 +1,86 @@
+/**
+ * Browser API client. Always same-origin (/api/...), so host-only auth cookies and the tenant/surface
+ * resolution by Host work unchanged. State-changing calls carry the CSRF token, fetched once and kept in memory.
+ */
+export class ApiError extends Error {
+  constructor(
+    readonly status: number,
+    readonly code: string,
+    message: string,
+    readonly details?: unknown,
+  ) {
+    super(message);
+  }
+}
+
+type Method = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
+
+let csrf: Promise<string> | null = null;
+
+function csrfToken(refetch = false): Promise<string> {
+  if (!csrf || refetch) {
+    csrf = fetch("/api/v1/auth/csrf", { credentials: "same-origin" })
+      .then((r) => r.json() as Promise<{ csrfToken: string }>)
+      .then((b) => b.csrfToken)
+      .catch((e: unknown) => {
+        csrf = null;
+        throw e;
+      });
+  }
+  return csrf;
+}
+
+async function send(method: Method, path: string, body: unknown, freshCsrf: boolean): Promise<Response> {
+  const headers: Record<string, string> = { Accept: "application/json" };
+  if (body !== undefined) headers["Content-Type"] = "application/json";
+  if (method !== "GET") headers["x-csrf-token"] = await csrfToken(freshCsrf);
+  return fetch(`/api${path}`, {
+    method,
+    headers,
+    credentials: "same-origin",
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+}
+
+async function toError(res: Response): Promise<ApiError> {
+  const b = (await res.json().catch(() => null)) as { error?: { code?: string; message?: string; details?: unknown } } | null;
+  return new ApiError(res.status, b?.error?.code ?? "HTTP_ERROR", b?.error?.message ?? "حصلت مشكلة. جرب تاني.", b?.error?.details);
+}
+
+/**
+ * One API "scope" per signed-in audience. `refreshPath` is the endpoint that rotates this audience's
+ * refresh cookie; a 401 triggers a single refresh attempt, then the original call is retried once.
+ */
+export function createApi(refreshPath: string) {
+  let refreshing: Promise<boolean> | null = null;
+
+  const refresh = () => {
+    refreshing ??= send("POST", refreshPath, undefined, false)
+      .then((r) => r.ok)
+      .catch(() => false)
+      .finally(() => setTimeout(() => (refreshing = null), 0));
+    return refreshing;
+  };
+
+  async function call<T>(method: Method, path: string, body?: unknown): Promise<T> {
+    let res = await send(method, path, body, false);
+    if (res.status === 403) {
+      const err = await toError(res.clone());
+      if (err.code === "CSRF_INVALID") res = await send(method, path, body, true);
+    }
+    if (res.status === 401 && path !== refreshPath && (await refresh())) res = await send(method, path, body, false);
+    if (!res.ok) throw await toError(res);
+    if (res.status === 204) return undefined as T;
+    return (await res.json()) as T;
+  }
+
+  return {
+    get: <T>(path: string) => call<T>("GET", path),
+    post: <T = void>(path: string, body?: unknown) => call<T>("POST", path, body ?? {}),
+    put: <T = void>(path: string, body: unknown) => call<T>("PUT", path, body),
+    patch: <T = void>(path: string, body: unknown) => call<T>("PATCH", path, body),
+    delete: <T = void>(path: string) => call<T>("DELETE", path),
+  };
+}
+
+export const platformApi = createApi("/v1/platform/auth/refresh");

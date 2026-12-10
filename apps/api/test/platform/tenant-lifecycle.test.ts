@@ -199,6 +199,10 @@ describe('tenant registration, subscription and lifecycle', () => {
       expect(inv.body.number).toMatch(/^LF-\d{4}-\d{6}$/);
       const again = await admin.post(`/api/v1/platform/tenants/${tenantId}/invoices`, {});
       expect(again.body.error.code).toBe('INVOICE_ALREADY_OPEN');
+      const overview = await admin.get('/api/v1/platform/overview');
+      expect(overview.body.openInvoices).toBeGreaterThanOrEqual(1);
+      expect(overview.body.tenants.SUSPENDED).toBeGreaterThanOrEqual(1);
+      expect(overview.body.outstanding).toContainEqual({ currency: 'EGP', amount: expect.stringMatching(/^\d+\.\d{2}$/) });
       const list = await admin.get(`/api/v1/platform/tenants/${tenantId}/invoices`);
       expect(list.body[0]).toMatchObject({ subtotal: '1500.00', taxTotal: '210.00', total: '1710.00', amountPaid: '0.00', status: 'OPEN' });
     });

@@ -93,16 +93,3 @@ export const plans = [
   { name: "Professional", price: "3,900", period: "شهرياً", for: "معمل بيكبر وعنده زيارات منزلية", items: ["3 فروع و20 مستخدم", "زيارات منزلية وتطبيق المندوب", "مخزون ومشتريات", "دومين خاص بالمعمل"], featured: true },
   { name: "Business", price: "8,500", period: "شهرياً", for: "سلسلة معامل", items: ["10 فروع ومستخدمين بلا حد", "ربط الأجهزة (ASTM / HL7)", "تقارير مالية وتحليلات متقدمة", "تطبيق مريض بهوية المعمل"] },
 ];
-
-export const tenants = [
-  { name: "معمل تجريبي", host: "demo.labflow.app", plan: "Professional", status: "ACTIVE", branches: 2, orders: "4,210", renews: "2027-01-04" },
-  { name: "معمل نموذج ٢", host: "lab2.labflow.app", plan: "Starter", status: "TRIALING", branches: 1, orders: "312", renews: "2026-12-21" },
-  { name: "معمل نموذج ٣", host: "results.example.com", plan: "Business", status: "ACTIVE", branches: 7, orders: "28,940", renews: "2027-03-15" },
-  { name: "معمل نموذج ٤", host: "lab4.labflow.app", plan: "Starter", status: "PAST_DUE", branches: 1, orders: "1,108", renews: "2026-12-02" },
-  { name: "معمل نموذج ٥", host: "lab5.labflow.app", plan: "Professional", status: "SUSPENDED", branches: 3, orders: "0", renews: "—" },
-];
-
-export const pendingRegistrations = [
-  { lab: "معمل طلب جديد ١", city: "الإسكندرية", plan: "Starter", submitted: "منذ ساعتين" },
-  { lab: "معمل طلب جديد ٢", city: "طنطا", plan: "Professional", submitted: "امبارح" },
-];
