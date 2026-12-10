@@ -5,3 +5,8 @@ packages:
 onlyBuiltDependencies:
   - sharp
   - '@tailwindcss/oxide'
+  - '@swc/core'
+  - argon2
+  - esbuild
+  - prisma
+  - '@prisma/engines'
