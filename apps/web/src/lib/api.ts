@@ -32,13 +32,18 @@ function csrfToken(refetch = false): Promise<string> {
 
 async function send(method: Method, path: string, body: unknown, freshCsrf: boolean, extra: Record<string, string> = {}): Promise<Response> {
   const headers: Record<string, string> = { Accept: "application/json", ...extra };
-  if (body !== undefined) headers["Content-Type"] = "application/json";
+  const file = typeof Blob !== "undefined" && body instanceof Blob ? body : null;
+  if (file) {
+    // uploads go as the raw body; the server checks the type against the file's own bytes
+    headers["Content-Type"] = file.type || "application/octet-stream";
+    if (file instanceof File) headers["X-File-Name"] = encodeURIComponent(file.name);
+  } else if (body !== undefined) headers["Content-Type"] = "application/json";
   if (method !== "GET") headers["x-csrf-token"] = await csrfToken(freshCsrf);
   return fetch(`/api${path}`, {
     method,
     headers,
     credentials: "same-origin",
-    body: body === undefined ? undefined : JSON.stringify(body),
+    body: file ?? (body === undefined ? undefined : JSON.stringify(body)),
   });
 }
 
@@ -83,6 +88,8 @@ export function createApi(refreshPath: string | null) {
     put: <T = void>(path: string, body: unknown) => call<T>("PUT", path, body),
     patch: <T = void>(path: string, body: unknown) => call<T>("PATCH", path, body),
     delete: <T = void>(path: string) => call<T>("DELETE", path),
+    /** Sends a file (image or PDF) as the body of a PUT. */
+    upload: <T = void>(path: string, file: File) => call<T>("PUT", path, file),
   };
 }
 

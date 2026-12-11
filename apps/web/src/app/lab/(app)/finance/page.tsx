@@ -167,16 +167,17 @@ function Revenue({ branchId }: { branchId: string }) {
 
 function Report({ r, m }: { r: FinanceSummary; m: (v: string) => ReactNode }) {
   const t = r.totals;
-  const empty = t.invoices === 0 && t.payments === 0 && t.refunds === 0 && t.voidedInvoices === 0;
+  const empty = t.invoices === 0 && t.payments === 0 && t.refunds === 0 && t.voidedInvoices === 0 && t.expenseCount === 0;
   const period = r.from === r.to ? dayLabel(r.from) : `${dayLabel(r.from)} لحد ${dayLabel(r.to)}`;
   const exportCsv = () =>
     downloadCsv(`finance-${r.from}-${r.to}.csv`, [
-      ["اليوم", "عدد الفواتير", "المفوتر", "المحصّل", "المسترد", "الصافي"],
-      ...r.daily.map((d) => [d.date, d.invoices, d.billed, d.collected, d.refunded, d.net]),
-      ["الإجمالي", t.invoices, t.billed, t.collected, t.refunded, t.net],
+      ["اليوم", "عدد الفواتير", "المفوتر", "المحصّل", "المسترد", "الصافي", "المصروفات", "الصافي بعد المصروفات"],
+      ...r.daily.map((d) => [d.date, d.invoices, d.billed, d.collected, d.refunded, d.net, d.expenses, d.netAfterExpenses]),
+      ["الإجمالي", t.invoices, t.billed, t.collected, t.refunded, t.net, t.expenses, t.netAfterExpenses],
       [],
       ["طريقة الدفع", "عدد", "المحصّل", "المسترد", "الصافي"],
       ...r.byMethod.map((x) => [payMethodLabel[x.method], x.count, x.collected, x.refunded, x.net]),
+      ...(r.byCategory.length ? [[], ["بند المصروف", "عدد", "المبلغ"], ...r.byCategory.map((c) => [c.nameAr, c.count, c.amount])] : []),
     ]);
 
   return (
@@ -191,8 +192,11 @@ function Report({ r, m }: { r: FinanceSummary; m: (v: string) => ReactNode }) {
           )
         }
       >
-        <dl className="grid grid-cols-2 sm:grid-cols-4" data-testid="totals">
-          <Kpi label="الصافي اللي دخل" hint="المحصّل ناقص المسترد" big testid="kpi-net">
+        <dl className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6" data-testid="totals">
+          <Kpi label="الصافي بعد المصروفات" hint="الصافي اللي دخل ناقص المصروفات المدفوعة" big testid="kpi-net-after">
+            {m(t.netAfterExpenses)}
+          </Kpi>
+          <Kpi label="الصافي اللي دخل" hint="المحصّل ناقص المسترد" testid="kpi-net">
             {m(t.net)}
           </Kpi>
           <Kpi label="المحصّل" hint={`${t.payments} دفعة`} testid="kpi-collected">
@@ -201,6 +205,9 @@ function Report({ r, m }: { r: FinanceSummary; m: (v: string) => ReactNode }) {
           <Kpi label="المسترد" hint={`${t.refunds} استرداد`} testid="kpi-refunded">
             {m(t.refunded)}
           </Kpi>
+          <Kpi label="المصروفات" hint={`${t.expenseCount} مصروف اتدفع`} testid="kpi-expenses">
+            {m(t.expenses)}
+          </Kpi>
           <Kpi label="المفوتر" hint={`${t.invoices} فاتورة ، خصومات ${t.discounts}`} testid="kpi-billed">
             {m(t.billed)}
           </Kpi>
@@ -208,6 +215,11 @@ function Report({ r, m }: { r: FinanceSummary; m: (v: string) => ReactNode }) {
         {t.voidedInvoices > 0 && (
           <p className="border-t border-line px-4 py-2 text-xs text-ink-3">
             اتلغى {t.voidedInvoices} فاتورة بإجمالي {m(t.voided)} (طلبات اتلغت). مش محسوبة في المفوتر.
+          </p>
+        )}
+        {t.payableCount > 0 && (
+          <p className="border-t border-line px-4 py-2 text-xs text-warn" data-testid="payable-note">
+            فيه {t.payableCount} مصروف معتمد لسه متدفعش بإجمالي {m(t.payable)}. مش محسوب في المصروفات لحد ما يتدفع.
           </p>
         )}
       </Panel>
@@ -243,23 +255,40 @@ function Report({ r, m }: { r: FinanceSummary; m: (v: string) => ReactNode }) {
             </Grid>
           </Panel>
 
+          {r.byCategory.length > 0 && (
+            <Panel title="المصروفات بالبند">
+              <Grid head={["البند", "عدد", "المبلغ"]}>
+                {r.byCategory.map((c) => (
+                  <tr key={c.categoryId} className="border-b border-line-2 last:border-0">
+                    <td className="px-4 py-2">{c.nameAr}</td>
+                    <Num>{c.count}</Num>
+                    <Num strong>{m(c.amount)}</Num>
+                  </tr>
+                ))}
+              </Grid>
+              <p className="px-4 pb-3 text-xs text-ink-3">بتاريخ الدفع، المدفوع بس.</p>
+            </Panel>
+          )}
+
           {r.byBranch.length > 1 && (
             <Panel title="بالفرع">
-              <Grid head={["الفرع", "المفوتر", "المحصّل", "المسترد", "الصافي"]}>
+              <Grid head={["الفرع", "المفوتر", "المحصّل", "المسترد", "الصافي", "المصروفات", "بعد المصروفات"]}>
                 {r.byBranch.map((b) => (
                   <tr key={b.branchId} className="border-b border-line-2 last:border-0">
                     <td className="px-4 py-2">{b.nameAr}</td>
                     <Num>{m(b.billed)}</Num>
                     <Num>{m(b.collected)}</Num>
                     <Num>{m(b.refunded)}</Num>
-                    <Num strong>{m(b.net)}</Num>
+                    <Num>{m(b.net)}</Num>
+                    <Num>{m(b.expenses)}</Num>
+                    <Num strong>{m(b.netAfterExpenses)}</Num>
                   </tr>
                 ))}
               </Grid>
             </Panel>
           )}
 
-          <Panel title="أكتر التحاليل مبيعاً" className={r.byBranch.length > 1 ? "" : "lg:col-span-2"}>
+          <Panel title="أكتر التحاليل مبيعاً" className={(r.byCategory.length > 0 ? 1 : 0) + (r.byBranch.length > 1 ? 1 : 0) === 1 ? "" : "lg:col-span-2"}>
             <Grid head={["التحليل", "مرات", "قبل الخصم", "الخصم", "الصافي"]} empty={r.topItems.length === 0}>
               {r.topItems.map((x) => (
                 <tr key={`${x.kind}-${x.name}`} className="border-b border-line-2 last:border-0">
@@ -279,7 +308,7 @@ function Report({ r, m }: { r: FinanceSummary; m: (v: string) => ReactNode }) {
 
           {r.daily.length > 1 && (
             <Panel title="يوم بيوم" className="lg:col-span-2">
-              <Grid head={["اليوم", "فواتير", "المفوتر", "المحصّل", "المسترد", "الصافي"]}>
+              <Grid head={["اليوم", "فواتير", "المفوتر", "المحصّل", "المسترد", "الصافي", "المصروفات", "بعد المصروفات"]}>
                 {r.daily.map((d) => (
                   <tr key={d.date} className="border-b border-line-2 last:border-0">
                     <td className="px-4 py-2">{dayLabel(d.date)}</td>
@@ -287,7 +316,9 @@ function Report({ r, m }: { r: FinanceSummary; m: (v: string) => ReactNode }) {
                     <Num>{m(d.billed)}</Num>
                     <Num>{m(d.collected)}</Num>
                     <Num>{m(d.refunded)}</Num>
-                    <Num strong>{m(d.net)}</Num>
+                    <Num>{m(d.net)}</Num>
+                    <Num>{m(d.expenses)}</Num>
+                    <Num strong>{m(d.netAfterExpenses)}</Num>
                   </tr>
                 ))}
               </Grid>
@@ -386,7 +417,7 @@ function Owed({ branchId }: { branchId: string }) {
 
 function Kpi({ label, hint, big, testid, children }: { label: string; hint: string; big?: boolean; testid: string; children: ReactNode }) {
   return (
-    <div className="border-line px-4 py-3 sm:border-s sm:first:border-s-0">
+    <div className="border-line px-4 py-3 sm:border-s sm:[&:nth-child(3n+1)]:border-s-0 lg:[&:nth-child(4)]:border-s">
       <dt className="text-xs text-ink-2">{label}</dt>
       <dd className={`mt-0.5 font-bold ${big ? "text-2xl" : "text-lg"}`} data-testid={testid}>
         {children}

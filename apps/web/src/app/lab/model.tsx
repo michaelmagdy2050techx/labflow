@@ -448,6 +448,8 @@ export interface CashTotals {
   payments: { method: PayMethod; count: number; amount: string }[];
   cashIn: string;
   cashRefunds: string;
+  cashExpenses: string;
+  cashExpenseCount: number;
   expectedCash: string;
 }
 export interface CashSession {
@@ -495,6 +497,17 @@ export interface CashSheet extends Omit<CashSession, "expectedCash">, CashTotals
     invoiceNo: string;
     order: { id: string; orderNo: string } | null;
   }[];
+  cashExpenseList: {
+    id: string;
+    expenseNo: string;
+    description: string;
+    amount: string;
+    paidAt: string | null;
+    paidBy: string | null;
+    approvedBy: string | null;
+    category: string;
+    supplier: string | null;
+  }[];
 }
 
 export interface FinanceSummary {
@@ -513,12 +526,18 @@ export interface FinanceSummary {
     refunded: string;
     refunds: number;
     net: string;
+    expenses: string;
+    expenseCount: number;
+    netAfterExpenses: string;
+    payable: string;
+    payableCount: number;
     voided: string;
     voidedInvoices: number;
   };
   byMethod: { method: PayMethod; count: number; collected: string; refunded: string; net: string }[];
-  daily: { date: string; invoices: number; billed: string; collected: string; refunded: string; net: string }[];
-  byBranch: { branchId: string; nameAr: string; billed: string; collected: string; refunded: string; net: string }[];
+  daily: { date: string; invoices: number; billed: string; collected: string; refunded: string; net: string; expenses: string; netAfterExpenses: string }[];
+  byBranch: { branchId: string; nameAr: string; billed: string; collected: string; refunded: string; net: string; expenses: string; netAfterExpenses: string }[];
+  byCategory: { categoryId: string; nameAr: string; count: number; amount: string }[];
   byCashier: { userId: string | null; name: string | null; count: number; amount: string; byMethod: Partial<Record<PayMethod, string>> }[];
   topItems: { name: string; kind: "TEST" | "PACKAGE"; count: number; gross: string; discount: string; net: string }[];
 }
@@ -743,4 +762,62 @@ export interface WorkRow {
   counts: Record<"PENDING" | "ENTERED" | "TECHNICALLY_REVIEWED" | "APPROVED" | "RELEASED", number>;
   atStage: number;
   critical: number;
+}
+
+// ---- expenses & suppliers ----
+export type ExpenseStatus = "SUBMITTED" | "APPROVED" | "REJECTED" | "PAID";
+export const expenseStatusLabel: Record<ExpenseStatus, string> = { SUBMITTED: "مستني اعتماد", APPROVED: "معتمد، لسه متصرفش", REJECTED: "مرفوض", PAID: "اتصرف" };
+export const expenseTone: Record<ExpenseStatus, "quiet" | "ok" | "warn" | "crit" | "info"> = { SUBMITTED: "warn", APPROVED: "info", REJECTED: "quiet", PAID: "ok" };
+export interface ExpenseCategory {
+  id: string;
+  nameAr: string;
+  nameEn: string;
+  isActive: boolean;
+}
+export interface Expense {
+  id: string;
+  expenseNo: string;
+  branchId: string;
+  description: string;
+  amount: string;
+  currency: string;
+  status: ExpenseStatus;
+  incurredOn: string;
+  createdAt: string;
+  approvedAt: string | null;
+  rejectionReason: string | null;
+  paidAt: string | null;
+  paymentMethod: PayMethod | null;
+  paymentReference: string | null;
+  cashSessionId: string | null;
+  branch: { id: string; nameAr: string };
+  category: { id: string; nameAr: string };
+  supplier: { id: string; name: string } | null;
+  createdBy: { id: string; fullNameAr: string };
+  approvedBy: { id: string; fullNameAr: string } | null;
+  paidBy: { id: string; fullNameAr: string } | null;
+  receipt: { mime: string; fileName: string; sizeBytes: number } | null;
+}
+export interface ExpensePage {
+  items: Expense[];
+  page: number;
+  pageSize: number;
+  total: number;
+  totals: Record<ExpenseStatus, { count: number; amount: string }>;
+}
+export interface Supplier {
+  id: string;
+  name: string;
+  phone: string | null;
+  email: string | null;
+  taxNumber: string | null;
+  address: string | null;
+  isActive: boolean;
+  createdAt: string;
+  pending: string;
+  payable: string;
+  paid: string;
+}
+export interface SupplierStatement extends Supplier {
+  expenses: Expense[];
 }

@@ -67,6 +67,7 @@ export default function CashSheet() {
           <Row label="الفكّة أول اليوم">{amt(s.openingFloat)}</Row>
           <Row label="كاش دخل">{amt(s.cashIn)}</Row>
           <Row label="كاش رجع لمرضى">{amt(s.cashRefunds)}</Row>
+          <Row label="مصروفات اتصرفت من الدرج">{amt(s.cashExpenses)}</Row>
           <Row label="المفروض في الدرج" strong>
             {amt(s.expectedCash)}
           </Row>
@@ -136,6 +137,30 @@ export default function CashSheet() {
                   {r.requestedBy} / {r.approvedBy ?? "—"}
                 </td>
                 <td className="py-1 text-end">{amt(r.amount)}</td>
+              </tr>
+            ))}
+          </Table>
+        </section>
+      )}
+
+      {s.cashExpenseList.length > 0 && (
+        <section className="py-3">
+          <h2 className="mb-1 font-bold">مصروفات اتصرفت من الدرج ({s.cashExpenseList.length})</h2>
+          <Table head={["الرقم", "البند / المورد", "الوصف", "اعتمده / صرفه", "المبلغ"]}>
+            {s.cashExpenseList.map((e) => (
+              <tr key={e.id} className="border-b border-line-2">
+                <td className="py-1 pe-2">
+                  <bdi dir="ltr">{e.expenseNo}</bdi>
+                </td>
+                <td className="py-1 pe-2">
+                  {e.category}
+                  {e.supplier && ` / ${e.supplier}`}
+                </td>
+                <td className="py-1 pe-2">{e.description}</td>
+                <td className="py-1 pe-2">
+                  {e.approvedBy ?? "—"} / {e.paidBy ?? "—"}
+                </td>
+                <td className="py-1 text-end">{amt(e.amount)}</td>
               </tr>
             ))}
           </Table>

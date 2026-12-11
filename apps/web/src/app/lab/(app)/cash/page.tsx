@@ -237,6 +237,9 @@ function OpenDrawer({ s, cur, onClosed }: { s: Current; cur: string; onClosed: (
           <Line label="كاش رجع لمرضى">
             <Money amount={s.cashRefunds} currency={cur} />
           </Line>
+          <Line label={`مصروفات اتصرفت كاش${s.cashExpenseCount ? ` (${s.cashExpenseCount})` : ""}`}>
+            <Money amount={s.cashExpenses} currency={cur} />
+          </Line>
           <div className="flex justify-between border-t border-line pt-2 font-bold">
             <dt>المفروض في الدرج</dt>
             <dd data-testid="expected-cash">
