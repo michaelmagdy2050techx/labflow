@@ -21,6 +21,8 @@ export default function MyResults() {
   const [challenge, setChallenge] = useState<{ id: string; email: string } | null>(null);
   const [code, setCode] = useState("");
   const [access, setAccess] = useState<string | null>(null);
+  const [byReceipt, setByReceipt] = useState(false);
+  const [receipt, setReceipt] = useState("");
 
   useEffect(() => {
     const fromLink = new URLSearchParams(window.location.hash.slice(1)).get("t");
@@ -37,7 +39,7 @@ export default function MyResults() {
 
   const open = useQuery({
     queryKey: ["result-link", token],
-    queryFn: () => publicApi.post<{ lab: { nameAr: string }; email: string | null }>("/v1/public/results/open", { token }),
+    queryFn: () => publicApi.post<{ lab: { nameAr: string }; email: string | null; receiptCode: boolean }>("/v1/public/results/open", { token }),
     enabled: !!token,
     retry: false,
   });
@@ -50,6 +52,10 @@ export default function MyResults() {
   });
   const verify = useMutation({
     mutationFn: () => publicApi.post<{ accessToken: string }>("/v1/public/results/verify", { token, verificationId: challenge!.id, code: code.trim() }),
+    onSuccess: (r) => setAccess(r.accessToken),
+  });
+  const viaReceipt = useMutation({
+    mutationFn: () => publicApi.post<{ accessToken: string }>("/v1/public/results/verify-receipt", { token, code: receipt }),
     onSuccess: (r) => setAccess(r.accessToken),
   });
   const report = useQuery({
@@ -90,6 +96,48 @@ export default function MyResults() {
         <p className="mt-2 text-sm text-ink-2">{open.error ? why(open.error) : "الرابط ناقص أو اتنسخ غلط. افتحه تاني من الإيميل."}</p>
       </>
     );
+  } else if (!challenge && (byReceipt || !open.data.email)) {
+    body = open.data.receiptCode ? (
+      <form
+        noValidate
+        className="space-y-4"
+        onSubmit={(e) => {
+          e.preventDefault();
+          viaReceipt.mutate();
+        }}
+      >
+        <div>
+          <h1 className="text-lg font-bold">نتايجك جاهزة</h1>
+          <p className="mt-1 text-sm text-ink-2">اكتب &quot;كود فتح النتايج&quot; المطبوع على إيصال الطلب اللي خدته من المعمل: 8 حروف وأرقام.</p>
+        </div>
+        {expired && <Notice tone="warn">الجلسة خلصت. اكتب الكود تاني عشان تفتح النتايج.</Notice>}
+        {viaReceipt.isError && <Notice>{why(viaReceipt.error)}</Notice>}
+        <Field label="كود فتح النتايج">
+          <Input
+            ltr
+            autoFocus
+            autoComplete="off"
+            className="font-mono tracking-widest"
+            placeholder="XXXX-XXXX"
+            value={receipt}
+            onChange={(e) => setReceipt(e.target.value.toUpperCase().replace(/[^0-9A-Z-]/g, "").slice(0, 9))}
+          />
+        </Field>
+        <Button tone="primary" type="submit" className="w-full" busy={viaReceipt.isPending} disabled={receipt.replace(/-/g, "").length !== 8}>
+          افتح النتايج
+        </Button>
+        {open.data.email && (
+          <button type="button" className="w-full text-sm text-cobalt-ink hover:underline" onClick={() => setByReceipt(false)}>
+            ابعتلي كود على الإيميل بدل كده
+          </button>
+        )}
+      </form>
+    ) : (
+      <>
+        <h1 className="text-lg font-bold">نتايجك جاهزة</h1>
+        <p className="mt-2 text-sm text-ink-2">مفيش إيميل ولا كود إيصال متسجلين للطلب ده، فمنقدرش نتأكد إنك صاحب النتايج من هنا. كلم المعمل يديك كود أو يسلّمك التقرير.</p>
+      </>
+    );
   } else if (!challenge) {
     body = (
       <div className="space-y-4">
@@ -105,6 +153,11 @@ export default function MyResults() {
         <Button tone="primary" className="w-full" busy={send.isPending} onClick={() => send.mutate()}>
           ابعتلي الكود
         </Button>
+        {open.data.receiptCode && (
+          <button type="button" className="w-full text-sm text-cobalt-ink hover:underline" onClick={() => setByReceipt(true)}>
+            معايا إيصال الطلب، هكتب الكود اللي عليه
+          </button>
+        )}
       </div>
     );
   } else {

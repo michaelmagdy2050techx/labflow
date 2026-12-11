@@ -25,7 +25,7 @@ export function useLabMutation<V, R = unknown>(fn: (v: V) => Promise<R>, after?:
   return useMutation({
     mutationFn: fn,
     onSuccess: async (r) => {
-      await Promise.all(["context", "branches", "staff", "roles", "subscription", "patients", "patient", "catalog", "orders", "order", "cash", "refunds", "billing-settings", "specimens", "results", "worklist", "report", "rejection-reasons", "patient-notices"].map((k) => qc.invalidateQueries({ queryKey: [k] })));
+      await Promise.all(["context", "branches", "staff", "roles", "subscription", "patients", "patient", "catalog", "orders", "order", "cash", "refunds", "billing-settings", "specimens", "results", "worklist", "report", "rejection-reasons", "patient-notices", "access-code"].map((k) => qc.invalidateQueries({ queryKey: [k] })));
       after?.(r);
     },
   });

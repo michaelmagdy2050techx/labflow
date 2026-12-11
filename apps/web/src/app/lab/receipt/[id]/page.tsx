@@ -11,7 +11,9 @@ export default function Receipt() {
   const { id } = useParams<{ id: string }>();
   const ctx = useQuery({ queryKey: ["context"], queryFn: () => labApi.get<LabContext>("/v1/me/context") });
   const order = useQuery({ queryKey: ["order", id], queryFn: () => labApi.get<OrderDetail>(`/v1/orders/${id}`) });
-  const ready = ctx.data && order.data;
+  // the code that opens the online results; printing goes ahead without it if it cannot be fetched
+  const code = useQuery({ queryKey: ["access-code", id], queryFn: () => labApi.get<{ code: string }>(`/v1/orders/${id}/access-code`), retry: false });
+  const ready = ctx.data && order.data && (code.data || code.isError);
   useEffect(() => {
     if (ready) {
       const t = setTimeout(() => window.print(), 300);
@@ -111,6 +113,15 @@ export default function Receipt() {
           <dt>حالة الفاتورة</dt>
           <dd className="text-end">{invoiceStatusLabel[inv.status]}</dd>
         </dl>
+      )}
+      {code.data && o.status !== "CANCELLED" && (
+        <section className="mt-1 border-t border-dashed border-ink pt-3 text-center">
+          <p className="text-xs">كود فتح النتايج</p>
+          <p className="my-1 font-mono text-xl font-bold tracking-[0.2em]" dir="ltr" data-testid="receipt-code">
+            {code.data.code.slice(0, 4)}-{code.data.code.slice(4)}
+          </p>
+          <p className="text-xs">هتحتاجه عشان تفتح نتايجك أونلاين من الرابط اللي المعمل هيبعتهولك. خلّي الإيصال معاك ومتديش الكود لحد.</p>
+        </section>
       )}
     </main>
   );
