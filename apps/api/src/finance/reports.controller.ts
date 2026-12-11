@@ -34,7 +34,7 @@ type Range = { from: string; to: string; tz: string };
 /**
  * Money reports for the lab, in the lab's own time zone: what was billed, what was collected by method,
  * what was refunded, per day, per branch and per cashier, plus what patients still owe. Only branches the
- * caller may see finance for are counted; the tenant is fixed by the session, never by the request.
+ * caller may see finance for are counted; paid expenses are subtracted for the net after expenses; the tenant is fixed by the session, never by the request.
  *
  * Deliberately absent: revenue by referring doctor. The platform does not compute referral-based payments.
  */
@@ -52,7 +52,7 @@ export class FinanceReportsController {
       const { timeZone, currency } = await labClock(db);
       const r: Range = { from: q.from, to: q.to, tz: timeZone };
       const t = p.tenantId;
-      const [pays, refunds, billed, voided, staff, tests, branches] = await Promise.all([
+      const [pays, refunds, billed, voided, staff, tests, branches, spent, payable] = await Promise.all([
         db.$queryRaw<{ d: string; branchId: string; method: string; n: number; amount: string }[]>`
           SELECT ${localDay(Prisma.sql`p."paidAt"`, r)} AS d, i."branchId" AS "branchId", p."method"::text AS method,
                  count(*)::int AS n, sum(p."amount")::text AS amount
@@ -98,6 +98,16 @@ export class FinanceReportsController {
           ORDER BY sum(oi."unitPrice" - oi."discountAmount") DESC
           LIMIT 15`,
         db.branch.findMany({ where: scope.all ? {} : { id: { in: scope.ids } }, select: { id: true, nameAr: true }, orderBy: { createdAt: 'asc' } }),
+        // Expenses count when they are paid, on the day of payment.
+        db.$queryRaw<{ d: string; branchId: string; categoryId: string; category: string; n: number; amount: string }[]>`
+          SELECT ${localDay(Prisma.sql`e."paidAt"`, r)} AS d, e."branchId" AS "branchId", e."categoryId" AS "categoryId", c."nameAr" AS category,
+                 count(*)::int AS n, sum(e."amount")::text AS amount
+          FROM "Expense" e JOIN "ExpenseCategory" c ON c."tenantId" = e."tenantId" AND c."id" = e."categoryId"
+          WHERE e."tenantId" = ${t}::uuid AND e."status"::text = 'PAID' AND ${within(Prisma.sql`e."paidAt"`, r)}
+            AND (${scope.all} OR e."branchId" = ANY(${scope.ids}::uuid[]))
+          GROUP BY 1, 2, 3, 4`,
+        // Approved and not paid yet, as of now (not limited to the period).
+        db.expense.aggregate({ where: { status: 'APPROVED', ...(scope.all ? {} : { branchId: { in: scope.ids } }) }, _sum: { amount: true }, _count: true }),
       ]);
 
       const methods = group(pays, (x) => x.method);
@@ -105,9 +115,11 @@ export class FinanceReportsController {
       const collected = sum(pays);
       const refunded = sum(refunds);
       const billedTotal = sumOf(billed, (x) => x.total);
+      const spentTotal = sum(spent);
 
-      const days = new Map<string, { date: string; billed: Decimal; invoices: number; collected: Decimal; refunded: Decimal }>();
-      const dayRow = (d: string) => days.get(d) ?? days.set(d, { date: d, billed: new Decimal(0), invoices: 0, collected: new Decimal(0), refunded: new Decimal(0) }).get(d)!;
+      const days = new Map<string, { date: string; billed: Decimal; invoices: number; collected: Decimal; refunded: Decimal; expenses: Decimal }>();
+      const dayRow = (d: string) =>
+        days.get(d) ?? days.set(d, { date: d, billed: new Decimal(0), invoices: 0, collected: new Decimal(0), refunded: new Decimal(0), expenses: new Decimal(0) }).get(d)!;
       for (const x of billed) {
         const row = dayRow(x.d);
         row.billed = row.billed.plus(x.total);
@@ -115,6 +127,13 @@ export class FinanceReportsController {
       }
       for (const x of pays) dayRow(x.d).collected = dayRow(x.d).collected.plus(x.amount);
       for (const x of refunds) dayRow(x.d).refunded = dayRow(x.d).refunded.plus(x.amount);
+      for (const x of spent) dayRow(x.d).expenses = dayRow(x.d).expenses.plus(x.amount);
+      const categories = new Map<string, { categoryId: string; nameAr: string; count: number; amount: Decimal }>();
+      for (const x of spent) {
+        const c = categories.get(x.categoryId) ?? categories.set(x.categoryId, { categoryId: x.categoryId, nameAr: x.category, count: 0, amount: new Decimal(0) }).get(x.categoryId)!;
+        c.count += x.n;
+        c.amount = c.amount.plus(x.amount);
+      }
 
       const cashiers = new Map<string, { userId: string | null; name: string | null; count: number; amount: Decimal; byMethod: Record<string, string> }>();
       for (const x of staff) {
@@ -141,6 +160,11 @@ export class FinanceReportsController {
           refunded: money(refunded),
           refunds: refunds.reduce((n, x) => n + x.n, 0),
           net: money(collected.minus(refunded)),
+          expenses: money(spentTotal),
+          expenseCount: spent.reduce((n, x) => n + x.n, 0),
+          netAfterExpenses: money(collected.minus(refunded).minus(spentTotal)),
+          payable: money(payable._sum.amount?.toString() ?? 0),
+          payableCount: payable._count,
           voided: money(sumOf(voided, (x) => x.total)),
           voidedInvoices: voided.reduce((n, x) => n + x.n, 0),
         },
@@ -151,11 +175,16 @@ export class FinanceReportsController {
         }),
         daily: [...days.values()]
           .sort((x, y) => x.date.localeCompare(y.date))
-          .map((d) => ({ date: d.date, invoices: d.invoices, billed: money(d.billed), collected: money(d.collected), refunded: money(d.refunded), net: money(d.collected.minus(d.refunded)) })),
+          .map((d) => ({
+            date: d.date, invoices: d.invoices, billed: money(d.billed), collected: money(d.collected), refunded: money(d.refunded),
+            net: money(d.collected.minus(d.refunded)), expenses: money(d.expenses), netAfterExpenses: money(d.collected.minus(d.refunded).minus(d.expenses)),
+          })),
+        byCategory: [...categories.values()].sort((x, y) => y.amount.comparedTo(x.amount)).map((c) => ({ ...c, amount: money(c.amount) })),
         byBranch: branches
           .map((b) => {
             const inn = sum(pays.filter((x) => x.branchId === b.id));
             const out = sum(refunds.filter((x) => x.branchId === b.id));
+            const exp = sum(spent.filter((x) => x.branchId === b.id));
             return {
               branchId: b.id,
               nameAr: b.nameAr,
@@ -163,9 +192,11 @@ export class FinanceReportsController {
               collected: money(inn),
               refunded: money(out),
               net: money(inn.minus(out)),
+              expenses: money(exp),
+              netAfterExpenses: money(inn.minus(out).minus(exp)),
             };
           })
-          .filter((b) => b.billed !== '0.00' || b.collected !== '0.00' || b.refunded !== '0.00'),
+          .filter((b) => b.billed !== '0.00' || b.collected !== '0.00' || b.refunded !== '0.00' || b.expenses !== '0.00'),
         byCashier: [...cashiers.values()]
           .sort((x, y) => y.amount.comparedTo(x.amount))
           .map((c) => ({ userId: c.userId, name: c.name, count: c.count, amount: money(c.amount), byMethod: c.byMethod })),

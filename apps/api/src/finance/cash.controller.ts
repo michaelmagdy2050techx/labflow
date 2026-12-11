@@ -77,7 +77,7 @@ export class CashController {
       const rows = await db.cashSession.findMany({ where: { branchId: q.branchId }, orderBy: { openedAt: 'desc' }, take: 30, select: sessionSelect });
       const open = rows.find((r) => r.status === 'OPEN');
       return {
-        current: open ? { ...out(open), ...(await totals(db, open)) } : null,
+        current: open ? { ...out(open), ...(await drawerTotals(db, open)) } : null,
         history: rows.filter((r) => r.status !== 'OPEN').map(out),
       };
     });
@@ -95,7 +95,7 @@ export class CashController {
       const { currency } = await labClock(db);
       const s = await db.cashSession.create({ data: { tenantId: p.tenantId, branchId: b.branchId, currency, openingFloat: b.openingFloat, openedById: p.userId }, select: sessionSelect });
       await this.audit.record(p.tenantId, { actorType: 'STAFF', actorId: p.userId, action: 'cash.open', entityType: 'CashSession', entityId: s.id, metadata: { openingFloat: b.openingFloat }, meta }, db);
-      return { ...out(s), ...(await totals(db, s)) };
+      return { ...out(s), ...(await drawerTotals(db, s)) };
     });
   }
 
@@ -108,7 +108,7 @@ export class CashController {
       const s = await db.cashSession.findUnique({ where: { id }, select: sessionSelect });
       if (!s || !can(a, 'finance.cash', s.branchId)) throw AppError.notFound();
       if (s.status !== 'OPEN') throw AppError.conflict('CASH_DRAWER_CLOSED', 'الخزنة دي اتقفلت قبل كده.');
-      const t = await totals(db, s);
+      const t = await drawerTotals(db, s);
       const variance = new Decimal(b.countedCash).minus(t.expectedCash);
       if (!variance.isZero() && (b.notes?.length ?? 0) < 3) {
         throw AppError.badRequest('VARIANCE_NOTE_REQUIRED', 'فيه فرق بين المعدود والمتوقع. اكتب سببه في الملاحظات قبل ما تقفل.', { expectedCash: t.expectedCash, variance: money(variance) });
@@ -136,7 +136,7 @@ export class CashController {
       if (!s || !seesDrawer(a, s.branchId)) throw AppError.notFound();
       const window = { gte: s.openedAt, ...(s.closedAt ? { lte: s.closedAt } : {}) };
       const person = { select: { fullNameAr: true } } as const;
-      const [payments, refunds, lab] = await Promise.all([
+      const [payments, refunds, expenses, lab] = await Promise.all([
         db.payment.findMany({
           where: { cashSessionId: id },
           orderBy: { paidAt: 'asc' },
@@ -153,12 +153,17 @@ export class CashController {
             payment: { select: { paymentNo: true, invoice: { select: { invoiceNo: true, order: { select: { id: true, orderNo: true } } } } } },
           },
         }),
+        db.expense.findMany({
+          where: { cashSessionId: id, status: 'PAID' },
+          orderBy: { paidAt: 'asc' },
+          select: { id: true, expenseNo: true, description: true, amount: true, paidAt: true, paidBy: person, approvedBy: person, category: { select: { nameAr: true } }, supplier: { select: { name: true } } },
+        }),
         db.tenant.findFirstOrThrow({ select: { nameAr: true, nameEn: true } }),
       ]);
       const { branch, ...rest } = s;
       return {
         ...out(rest),
-        ...(await totals(db, s)),
+        ...(await drawerTotals(db, s)),
         lab,
         branch,
         cashPayments: payments.map((x) => ({
@@ -168,6 +173,10 @@ export class CashController {
         cashRefundList: refunds.map((r) => ({
           id: r.id, amount: money(r.amount.toString()), reason: r.reason, processedAt: r.processedAt, approvedBy: r.approvedBy?.fullNameAr ?? null, requestedBy: r.requestedBy.fullNameAr,
           paymentNo: r.payment.paymentNo, invoiceNo: r.payment.invoice.invoiceNo, order: r.payment.invoice.order,
+        })),
+        cashExpenseList: expenses.map((x) => ({
+          id: x.id, expenseNo: x.expenseNo, description: x.description, amount: money(x.amount.toString()), paidAt: x.paidAt,
+          paidBy: x.paidBy?.fullNameAr ?? null, approvedBy: x.approvedBy?.fullNameAr ?? null, category: x.category.nameAr, supplier: x.supplier?.name ?? null,
         })),
       };
     });
@@ -221,8 +230,11 @@ export class CashController {
 
 type Session = { id: string; branchId: string; openingFloat: { toString(): string }; openedAt: Date; closedAt: Date | null };
 
-/** What went through the drawer: payments by method, cash refunds paid out, and the cash expected in it now. */
-async function totals(db: TenantClient, s: Session) {
+/**
+ * What went through the drawer: payments by method, cash refunds and cash-paid expenses taken out, and the cash
+ * expected in it now.
+ */
+export async function drawerTotals(db: TenantClient, s: Session) {
   const byMethod = await db.payment.groupBy({ by: ['method'], where: { cashSessionId: s.id, status: { in: ['SUCCEEDED', 'PARTIALLY_REFUNDED', 'REFUNDED'] } }, _sum: { amount: true }, _count: true });
   // Payments by card etc. taken at this branch while the drawer was open, for the day's closing sheet.
   const other = await db.payment.groupBy({
@@ -235,13 +247,17 @@ async function totals(db: TenantClient, s: Session) {
     where: { status: 'PROCESSED', payment: { method: 'CASH', invoice: { branchId: s.branchId } }, processedAt: { gte: s.openedAt, ...(s.closedAt ? { lte: s.closedAt } : {}) } },
     _sum: { amount: true },
   });
+  const expenses = await db.expense.aggregate({ where: { cashSessionId: s.id, status: 'PAID' }, _sum: { amount: true }, _count: true });
   const cashIn = new Decimal(byMethod.find((m) => m.method === 'CASH')?._sum.amount?.toString() ?? 0);
   const cashOut = new Decimal(refunds._sum.amount?.toString() ?? 0);
+  const cashExp = new Decimal(expenses._sum.amount?.toString() ?? 0);
   return {
     payments: [...byMethod, ...other].map((m) => ({ method: m.method, count: m._count, amount: money(m._sum.amount?.toString() ?? 0) })),
     cashIn: money(cashIn),
     cashRefunds: money(cashOut),
-    expectedCash: money(new Decimal(s.openingFloat.toString()).plus(cashIn).minus(cashOut)),
+    cashExpenses: money(cashExp),
+    cashExpenseCount: expenses._count,
+    expectedCash: money(new Decimal(s.openingFloat.toString()).plus(cashIn).minus(cashOut).minus(cashExp)),
   };
 }
 

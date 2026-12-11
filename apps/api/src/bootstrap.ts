@@ -3,6 +3,7 @@ import type { NestExpressApplication } from '@nestjs/platform-express';
 import cookieParser from 'cookie-parser';
 import helmet from 'helmet';
 import type { Env } from './config/env.js';
+import { MAX_UPLOAD_BYTES, UPLOAD_TYPES } from './files/file-store.service.js';
 
 /** Shared by the real server and the test harness. */
 export function configureApp(app: INestApplication, env: Env): void {
@@ -11,7 +12,9 @@ export function configureApp(app: INestApplication, env: Env): void {
   express.disable('x-powered-by');
   app.use(helmet());
   app.use(cookieParser());
-  app.enableCors({ origin: env.CORS_ORIGINS, credentials: true, allowedHeaders: ['Content-Type', 'x-csrf-token', 'Idempotency-Key'] });
+  // Uploads (receipt images, PDFs) arrive as the raw request body; anything else keeps the JSON parser.
+  express.useBodyParser('raw', { type: [...UPLOAD_TYPES], limit: MAX_UPLOAD_BYTES });
+  app.enableCors({ origin: env.CORS_ORIGINS, credentials: true, allowedHeaders: ['Content-Type', 'x-csrf-token', 'Idempotency-Key', 'X-File-Name'] });
   app.setGlobalPrefix('api', { exclude: ['health'] });
   app.enableShutdownHooks();
 }

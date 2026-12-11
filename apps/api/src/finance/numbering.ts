@@ -15,7 +15,7 @@ export async function labClock(db: TenantClient): Promise<{ timeZone: string; cu
 }
 
 /** ORD-2612-00001, INV-2612-00001, RCT-2612-00001: sequential per lab and month, never reused. */
-export async function nextNumber(db: TenantClient, tenantId: string, kind: 'ORD' | 'INV' | 'RCT', timeZone: string): Promise<string> {
+export async function nextNumber(db: TenantClient, tenantId: string, kind: 'ORD' | 'INV' | 'RCT' | 'EXP', timeZone: string): Promise<string> {
   const { yymm, month } = periodOf(new Date(), timeZone);
   const n = await nextSequence(db, tenantId, kind, month);
   return `${kind}-${yymm}-${n.toString().padStart(5, '0')}`;

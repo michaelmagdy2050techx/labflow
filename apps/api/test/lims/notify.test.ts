@@ -6,6 +6,9 @@ import { outbox } from '../helpers/registration.js';
 
 type Notice = { status: string; templateKey: string; to: string | null; reportVersion: number | null };
 
+/** Message text with its links removed: link tokens are random and may contain any digits. */
+const withoutLinks = (text: string) => text.replace(/https?:\/\/\S+/g, '');
+
 describe('patient result notices, result links and report verification', () => {
   let t: TestApp;
   let s: SeededLab;
@@ -64,7 +67,7 @@ describe('patient result notices, result links and report verification', () => {
     expect(rel.body.notifications[0]).toMatchObject<Partial<Notice>>({ status: 'SENT', templateKey: 'result_ready', to: 's***@example.com', reportVersion: 1 });
 
     const mail = mailsTo(email).at(-1)!;
-    expect(mail.text).not.toMatch(/187|جلوكوز|glucose|GLU|mg\/dL/i);
+    expect(withoutLinks(mail.text)).not.toMatch(/187|جلوكوز|glucose|GLU|mg\/dL/i);
     const token = linkIn(mail.text)!;
     expect(token).toBeTruthy();
 
@@ -76,7 +79,7 @@ describe('patient result notices, result links and report verification', () => {
 
     const code = await patient.post('/api/v1/public/results/code', { token });
     const codeMail = mailsTo(email).at(-1)!;
-    expect(codeMail.text).not.toMatch(/187|جلوكوز/);
+    expect(codeMail.text.replace(/\b\d{6}\b/g, '')).not.toMatch(/187|جلوكوز/); // the one-time code itself is random digits
     const right = codeIn(codeMail.text)!;
     const wrong = right === '000000' ? '111111' : '000000';
     expect((await patient.post('/api/v1/public/results/verify', { token, verificationId: code.body.verificationId, code: wrong })).body.error.code).toBe('OTP_INVALID');
@@ -162,7 +165,7 @@ describe('patient result notices, result links and report verification', () => {
     expect(am.body.notice).toBe('SENT');
     const mail = mailsTo(email).at(-1)!;
     expect(mail.subject).toContain('نسخة جديدة');
-    expect(mail.text).not.toMatch(/102|120|خطأ في نقل/);
+    expect(withoutLinks(mail.text)).not.toMatch(/102|120|خطأ في نقل/);
     const patient = new HostClient(t.app, s.lab.host);
     expect((await patient.post('/api/v1/public/results/open', { token: oldToken })).body.error.code).toBe('RESULT_LINK_INVALID');
     const token = linkIn(mail.text)!;
@@ -188,7 +191,8 @@ describe('patient result notices, result links and report verification', () => {
     expect(made.status).toBe(200);
     expect(made.body.whatsappTo).toMatch(/^20\d{10}$/);
     expect(made.body.message).toContain(made.body.url);
-    expect(made.body.message).not.toMatch(/77|جلوكوز|glucose/i);
+    // the random link can contain any digits, so the value is looked for in the words around it
+    expect(made.body.message.replace(made.body.url, '')).not.toMatch(/77|جلوكوز|glucose/i);
     expect(made.body.message).not.toContain(code);
     expect(made.body.notifications[0]).toMatchObject({ templateKey: 'result_link_manual', channel: 'IN_APP', status: 'SENT', to: null });
     const token = linkIn(made.body.url)!;
@@ -237,7 +241,8 @@ describe('patient result notices, result links and report verification', () => {
       valid: true, state: 'CURRENT', report: { version: 1, amended: false },
       order: { orderNo: expect.stringMatching(/^ORD-/) }, patient: { initials: 'س. ع. ف.', sex: 'FEMALE', ageYears: expect.any(Number) },
     });
-    expect(JSON.stringify(ok.body)).not.toMatch(/88|سلمى|جلوكوز|GLU/);
+    // no results at all (order numbers and codes are random, so the value is checked by field, not by digits)
+    expect(JSON.stringify(ok.body)).not.toMatch(/"value"|"results"|"88"|سلمى|جلوكوز|GLU/);
 
     await reviewer.post(`/api/v1/results/${resultId}/amend`, { value: '91', version: 1, reason: 'تصحيح القراءة' });
     const v2 = (await s.owner.get(`/api/v1/orders/${order}/report`)).body.report.verificationCode as string;

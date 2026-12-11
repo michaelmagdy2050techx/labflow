@@ -1110,6 +1110,9 @@ model User {
   cashSessionsOpened      CashSession[]        @relation("CashOpenedBy")
   cashSessionsClosed      CashSession[]        @relation("CashClosedBy")
   cashSessionsReconciled  CashSession[]        @relation("CashReconciledBy")
+  expensesCreated         Expense[]            @relation("ExpenseCreatedBy")
+  expensesApproved        Expense[]            @relation("ExpenseApprovedBy")
+  expensesPaid            Expense[]            @relation("ExpensePaidBy")
   refundsRequested        Refund[]             @relation("RefundRequestedBy")
   refundsApproved         Refund[]             @relation("RefundApprovedBy")
   employee                Employee?
@@ -2411,6 +2414,7 @@ model CashSession {
   closedBy User?     @relation("CashClosedBy", fields: [tenantId, closedById], references: [tenantId, id], onDelete: Restrict)
   reconciledBy User? @relation("CashReconciledBy", fields: [tenantId, reconciledById], references: [tenantId, id], onDelete: Restrict)
   payments Payment[]
+  expenses Expense[]
 
   @@unique([tenantId, id])
   @@index([tenantId, branchId, openedAt])
@@ -2480,32 +2484,45 @@ model ExpenseCategory {
 }
 
 model Expense {
-  id            String        @id @default(uuid(7)) @db.Uuid
-  tenantId      String        @db.Uuid
-  expenseNo     String
-  branchId      String        @db.Uuid
-  categoryId    String        @db.Uuid
-  supplierId    String?       @db.Uuid
-  description   String
-  amount        Decimal       @db.Decimal(14, 2)
-  currency      String        @db.Char(3)
-  status        ExpenseStatus @default(DRAFT)
-  receiptFileId String?       @db.Uuid
-  incurredOn    DateTime      @db.Date
-  createdById   String        @db.Uuid
-  approvedById  String?       @db.Uuid
-  approvedAt    DateTime?
-  paidAt        DateTime?
-  createdAt     DateTime      @default(now())
+  id               String         @id @default(uuid(7)) @db.Uuid
+  tenantId         String         @db.Uuid
+  expenseNo        String
+  branchId         String         @db.Uuid
+  categoryId       String         @db.Uuid
+  supplierId       String?        @db.Uuid
+  description      String
+  amount           Decimal        @db.Decimal(14, 2)
+  currency         String         @db.Char(3)
+  status           ExpenseStatus  @default(DRAFT)
+  receiptFileId    String?        @db.Uuid
+  incurredOn       DateTime       @db.Date
+  createdById      String         @db.Uuid
+  approvedById     String?        @db.Uuid
+  approvedAt       DateTime?
+  /// Why the approver turned it down (status REJECTED; approvedById/approvedAt record who and when).
+  rejectionReason  String?
+  paidAt           DateTime?
+  paidById         String?        @db.Uuid
+  paymentMethod    PaymentMethod?
+  paymentReference String?
+  /// Cash paid out of the branch drawer lowers the cash expected at closing.
+  cashSessionId    String?        @db.Uuid
+  createdAt        DateTime       @default(now())
 
   tenant      Tenant          @relation(fields: [tenantId], references: [id], onDelete: Restrict)
   branch      Branch          @relation(fields: [tenantId, branchId], references: [tenantId, id], onDelete: Restrict)
   category    ExpenseCategory @relation(fields: [tenantId, categoryId], references: [tenantId, id], onDelete: Restrict)
   supplier    Supplier?       @relation(fields: [tenantId, supplierId], references: [tenantId, id], onDelete: Restrict)
   receiptFile StoredFile?     @relation(fields: [tenantId, receiptFileId], references: [tenantId, id], onDelete: Restrict)
+  createdBy   User            @relation("ExpenseCreatedBy", fields: [tenantId, createdById], references: [tenantId, id], onDelete: Restrict)
+  approvedBy  User?           @relation("ExpenseApprovedBy", fields: [tenantId, approvedById], references: [tenantId, id], onDelete: Restrict)
+  paidBy      User?           @relation("ExpensePaidBy", fields: [tenantId, paidById], references: [tenantId, id], onDelete: Restrict)
+  cashSession CashSession?    @relation(fields: [tenantId, cashSessionId], references: [tenantId, id], onDelete: Restrict)
 
   @@unique([tenantId, id])
   @@unique([tenantId, expenseNo])
+  @@index([tenantId, branchId, status, incurredOn])
+  @@index([tenantId, supplierId])
 }
 
 // =============================================================================

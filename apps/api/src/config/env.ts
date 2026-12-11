@@ -56,6 +56,12 @@ export const envSchema = z
     SMTP_USER: z.string().optional(),
     SMTP_PASSWORD: z.string().optional(),
     MAIL_FROM: z.string().optional(),
+    /**
+     * Where uploaded files (expense receipts, …) are kept, encrypted. `local` = a directory on this server's
+     * disk: fine for one server with backups of that directory; several API servers need shared storage.
+     */
+    FILE_DRIVER: z.enum(['local']).default('local'),
+    FILE_STORAGE_DIR: z.string().min(1).default('./var/files'),
     /** Seconds a resolved host stays cached. */
     TENANT_CACHE_TTL_SECONDS: z.coerce.number().int().min(0).default(60),
   })

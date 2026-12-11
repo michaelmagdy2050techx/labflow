@@ -58,13 +58,14 @@ describe('money reports and closing the cash drawer', () => {
     expect(r.body.totals).toEqual({
       billed: '550.00', invoices: 3, grossBeforeDiscount: '550.00', discounts: '0.00',
       collected: '740.00', payments: 4, refunded: '250.00', refunds: 1, net: '490.00',
+      expenses: '0.00', expenseCount: 0, netAfterExpenses: '490.00', payable: '0.00', payableCount: 0,
       voided: '250.00', voidedInvoices: 1,
     });
     expect(r.body.byMethod).toEqual([
       { method: 'CARD', count: 1, collected: '40.00', refunded: '0.00', net: '40.00' },
       { method: 'CASH', count: 3, collected: '700.00', refunded: '250.00', net: '450.00' },
     ]);
-    expect(r.body.daily).toEqual([{ date: today, invoices: 3, billed: '550.00', collected: '740.00', refunded: '250.00', net: '490.00' }]);
+    expect(r.body.daily).toEqual([{ date: today, invoices: 3, billed: '550.00', collected: '740.00', refunded: '250.00', net: '490.00', expenses: '0.00', netAfterExpenses: '490.00' }]);
     const branches = Object.fromEntries(r.body.byBranch.map((b: { branchId: string }) => [b.branchId, b]));
     expect(branches[s.branchA]).toMatchObject({ billed: '450.00', collected: '640.00', refunded: '250.00', net: '390.00' });
     expect(branches[s.branchB]).toMatchObject({ billed: '100.00', collected: '100.00', refunded: '0.00', net: '100.00' });
