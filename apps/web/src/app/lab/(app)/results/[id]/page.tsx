@@ -9,6 +9,7 @@ import { Money } from "@/components/lab";
 import { Button, Field, Input, Notice, Panel, Select, Textarea } from "@/components/ui";
 import { ApiError } from "@/lib/api";
 import { errorText, labApi, useLab, useLabMutation } from "../../../context";
+import { noticeText, PatientNotices } from "../notices";
 import {
   ageText,
   can,
@@ -38,9 +39,12 @@ export default function ResultsPage() {
   const [amending, setAmending] = useState<LabResult | null>(null);
   const [history, setHistory] = useState<LabResult | null>(null);
   const [bulkMsg, setBulkMsg] = useState<string | null>(null);
+  const [notify, setNotify] = useState(true);
+  const [amendNotice, setAmendNotice] = useState<ResultSheet | null>(null);
 
   const release = useLabMutation(
-    (allowUnpaid: boolean) => labApi.post<ResultSheet>(`/v1/orders/${id}/release`, { allowUnpaid }),
+    (allowUnpaid: boolean) => labApi.post<ResultSheet>(`/v1/orders/${id}/release`, { allowUnpaid, notifyPatient: notify }),
+    () => setAmendNotice(null),
   );
   const bulk = useLabMutation(async (ids: string[]) => {
     let done = 0;
@@ -96,6 +100,12 @@ export default function ResultsPage() {
               اعتمد الجاهز ({approvable.length})
             </Button>
           )}
+          {toRelease.length > 0 && o.patient.email && (
+            <label className="inline-flex items-center gap-2 text-sm text-ink-2">
+              <input type="checkbox" className="size-4 accent-cobalt" checked={notify} onChange={(e) => setNotify(e.target.checked)} />
+              ابعت للمريض رابط النتايج على الإيميل
+            </label>
+          )}
           {toRelease.length > 0 && (
             <Button tone="primary" busy={release.isPending} onClick={() => release.mutate(false)}>
               أصدر النتايج المعتمدة ({toRelease.length})
@@ -121,7 +131,8 @@ export default function ResultsPage() {
       {bulkMsg && <Notice tone="ok">{bulkMsg}</Notice>}
       {bulk.isError && <Notice>{why(bulk.error)}</Notice>}
       {releaseErr && <Notice>{why(releaseErr)}</Notice>}
-      {release.isSuccess && <Notice tone="ok">النتايج اتصدرت في نسخة تقرير جديدة.</Notice>}
+      {release.isSuccess && <AfterRelease head="النتايج اتصدرت في نسخة تقرير جديدة." r={release.data} />}
+      {amendNotice && <AfterRelease head="التعديل اتسجل واتعملت نسخة تقرير جديدة." r={amendNotice} />}
 
       {[...groups.entries()].map(([cat, rows]) => (
         <Panel key={cat} title={cat}>
@@ -156,8 +167,10 @@ export default function ResultsPage() {
         </Panel>
       )}
 
+      <PatientNotices orderId={o.id} branchId={o.branchId} patientId={o.patient.id} fallback={{ email: o.patient.email, notifications: sheet.data.notifications, released: reports.length > 0 }} />
+
       <DecisionDialog d={deciding} onClose={() => setDeciding(null)} />
-      <AmendDialog r={amending} onClose={() => setAmending(null)} />
+      <AmendDialog r={amending} hasEmail={!!o.patient.email} onClose={() => setAmending(null)} onDone={(s) => { release.reset(); setAmendNotice(s); }} />
       <HistoryDialog r={history} onClose={() => setHistory(null)} />
       <Dialog open={release.error instanceof ApiError && release.error.code === "BALANCE_DUE" && !release.isPending} onClose={() => { if (release.isError) release.reset(); }} title="فيه فلوس على الطلب">
         <p className="text-sm text-ink-2">
@@ -380,7 +393,13 @@ function DecisionDialog({ d, onClose }: { d: { r: LabResult; kind: "review" | "a
   );
 }
 
-function AmendDialog({ r, onClose }: { r: LabResult | null; onClose: () => void }) {
+function AfterRelease({ head, r }: { head: string; r: ResultSheet }) {
+  const extra = noticeText(r.notice, r.order.patient.email);
+  return <Notice tone={extra?.tone ?? "ok"}>{head} {extra?.text}</Notice>;
+}
+
+function AmendDialog({ r, hasEmail, onClose, onDone }: { r: LabResult | null; hasEmail: boolean; onClose: () => void; onDone: (s: ResultSheet) => void }) {
+  const [notify, setNotify] = useState(true);
   const [value, setValue] = useState("");
   const [optionId, setOptionId] = useState("");
   const [text, setText] = useState("");
@@ -392,7 +411,10 @@ function AmendDialog({ r, onClose }: { r: LabResult | null; onClose: () => void 
     setReason("");
     onClose();
   };
-  const amend = useLabMutation((b: Record<string, unknown>) => labApi.post(`/v1/results/${r!.id}/amend`, b), close);
+  const amend = useLabMutation((b: Record<string, unknown>) => labApi.post<ResultSheet>(`/v1/results/${r!.id}/amend`, b), (s) => {
+    onDone(s);
+    close();
+  });
   if (!r) return <Dialog open={false} onClose={close} title="تعديل رسمي"><span /></Dialog>;
   const t = r.test.resultType;
   const ready = (t === "NUMERIC" ? !!value.trim() : t === "OPTION" ? !!optionId : !!text.trim()) && reason.trim().length >= 5;
@@ -402,7 +424,7 @@ function AmendDialog({ r, onClose }: { r: LabResult | null; onClose: () => void 
         className="space-y-3"
         onSubmit={(e) => {
           e.preventDefault();
-          amend.mutate({ ...(t === "NUMERIC" ? { value: value.trim() } : t === "OPTION" ? { optionId } : { text: text.trim() }), reason: reason.trim(), version: r.currentVersion });
+          amend.mutate({ ...(t === "NUMERIC" ? { value: value.trim() } : t === "OPTION" ? { optionId } : { text: text.trim() }), reason: reason.trim(), version: r.currentVersion, notifyPatient: hasEmail && notify });
         }}
       >
         <p className="text-sm text-ink-2">
@@ -431,7 +453,14 @@ function AmendDialog({ r, onClose }: { r: LabResult | null; onClose: () => void 
         <Field label="سبب التعديل" hint="بيظهر في التقرير الجديد.">
           <Textarea value={reason} maxLength={300} onChange={(e) => setReason(e.target.value)} />
         </Field>
-        <p className="text-xs text-ink-3">المريض مش بيتبلّغ بالتعديل أوتوماتيك لسه. بلّغه بنفسك.</p>
+        {hasEmail ? (
+          <label className="flex items-center gap-2 text-sm text-ink-2">
+            <input type="checkbox" className="size-4 accent-cobalt" checked={notify} onChange={(e) => setNotify(e.target.checked)} />
+            ابعت للمريض رابط النسخة الجديدة على الإيميل
+          </label>
+        ) : (
+          <p className="text-xs text-ink-3">المريض ملوش إيميل متسجل، فبلّغه بالتعديل بنفسك.</p>
+        )}
         {amend.isError && <Notice>{why(amend.error)}</Notice>}
         <div className="flex justify-end gap-2">
           <Button type="button" onClick={close}>رجوع</Button>

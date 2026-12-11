@@ -10,6 +10,7 @@ import { Button, Field, Input, Notice, Panel, Select, Textarea } from "@/compone
 import { ApiError } from "@/lib/api";
 import { errorText, labApi, useLab, useLabMutation } from "../../../context";
 import { AMOUNT, piastres } from "../../catalog/hooks";
+import { PatientNotices } from "../../results/notices";
 import { OrderSpecimensPanel } from "../../specimens/order-panel";
 import {
   ageText,
@@ -173,6 +174,7 @@ function Order() {
           </Panel>
 
           {can(c.access, "specimens.read") && <OrderSpecimensPanel orderId={o.id} branchId={b} cancelled={o.status === "CANCELLED"} />}
+          <PatientNotices orderId={o.id} branchId={b} patientId={o.patient.id} />
 
           {inv && inv.payments.length > 0 && (
             <Panel title="المدفوعات">

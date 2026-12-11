@@ -635,10 +635,24 @@ export interface LabResult {
   returned: { by: string; comment: string | null; at: string; stage: string } | null;
   lastDecision: { stage: string; decision: string; comment: string | null; version: number; at: string; actor: { id: string; fullNameAr: string } } | null;
 }
+export type NoticeOutcome = "SENT" | "FAILED" | "NO_EMAIL";
+export interface PatientNotice {
+  id: string;
+  channel: "EMAIL" | "SMS" | "WHATSAPP" | "IN_APP" | "PUSH";
+  templateKey: string;
+  status: "QUEUED" | "SENT" | "DELIVERED" | "READ" | "FAILED" | "CANCELLED";
+  to: string | null;
+  createdAt: string;
+  sentAt: string | null;
+  reportVersion: number | null;
+}
 export interface ResultSheet {
-  order: OrderSpecimens["order"] & { balanceDue: string };
+  order: OrderSpecimens["order"] & { balanceDue: string; patient: { email: string | null } };
   reports: { id: string; version: number; status: "DRAFT" | "FINAL" | "AMENDED" | "REVOKED"; releasedAt: string | null; amendmentReason: string | null }[];
   results: LabResult[];
+  notifications: PatientNotice[];
+  /** what happened to the patient's email, on the answer to a release or an amendment */
+  notice?: NoticeOutcome | null;
 }
 export interface WorkRow {
   id: string;
