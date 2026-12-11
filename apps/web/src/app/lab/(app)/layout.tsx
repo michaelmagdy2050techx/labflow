@@ -20,6 +20,7 @@ const nav: { href: string; label: string; permission?: string; whileSuspended?: 
   { href: "/worklist", label: "شغل المعمل", permission: "results.read" },
   { href: "/cash", label: "الخزنة", permission: "finance.cash" },
   { href: "/refunds", label: "الاسترداد", permission: "finance.refunds.request" },
+  { href: "/finance", label: "التقارير المالية", permission: "finance.view" },
   { href: "/catalog", label: "التحاليل والأسعار", permission: "catalog.read" },
   { href: "/branches", label: "الفروع", permission: "branches.read" },
   { href: "/staff", label: "الموظفين", permission: "employees.read" },

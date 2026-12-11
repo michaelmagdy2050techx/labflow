@@ -2,21 +2,23 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
+import { Dialog } from "@/components/dialog";
 import { Money } from "@/components/lab";
 import { Button, Field, Input, Notice, Panel, Select, Textarea } from "@/components/ui";
 import { errorText, labApi, useLab, useLabMutation } from "../../context";
 import { AMOUNT, fromPiastres, piastres } from "../catalog/hooks";
-import { can, type CashSession, type CashTotals, currencyLabel, fmtDate, payMethodLabel } from "../../model";
+import { can, type CashSession, cashStatusLabel, type CashTotals, currencyLabel, fmtDate, payMethodLabel, Tag } from "../../model";
 
 type Current = CashSession & CashTotals;
 
 export default function Cash() {
   const c = useLab();
   const cur = currencyLabel(c.lab.currency);
-  const branches = c.branches.filter((b) => b.isActive && can(c.access, "finance.cash", b.id));
+  const branches = c.branches.filter((b) => b.isActive && (can(c.access, "finance.cash", b.id) || can(c.access, "finance.cash.review", b.id)));
   const [branchId, setBranchId] = useState(branches[0]?.id ?? "");
   // Kept here: once closed, the drawer panel gives way to the open form, but the closing figures stay shown.
   const [closed, setClosed] = useState<CashSession | null>(null);
+  const [reviewing, setReviewing] = useState<CashSession | null>(null);
   const data = useQuery({
     queryKey: ["cash", branchId],
     queryFn: () => labApi.get<{ current: Current | null; history: CashSession[] }>(`/v1/cash-sessions?branchId=${branchId}`),
@@ -59,15 +61,21 @@ export default function Cash() {
       ) : data.isError ? (
         <Notice>{errorText(data.error)}</Notice>
       ) : data.data.current ? (
-        <OpenDrawer s={data.data.current} cur={cur} onClosed={setClosed} />
-      ) : (
+        can(c.access, "finance.cash", branchId) ? (
+          <OpenDrawer s={data.data.current} cur={cur} onClosed={setClosed} />
+        ) : (
+          <Notice tone="warn">خزنة الفرع مفتوحة دلوقتي. هتقدر تراجع التقفيل بعد ما تتقفل.</Notice>
+        )
+      ) : can(c.access, "finance.cash", branchId) ? (
         <OpenForm branchId={branchId} cur={cur} onOpened={() => setClosed(null)} />
+      ) : (
+        <Notice tone="warn">الخزنة مقفولة.</Notice>
       )}
 
       {data.data && data.data.history.length > 0 && (
         <Panel title="الأيام اللي فاتت">
           <div className="relative overflow-x-auto">
-            <table className="w-full min-w-[44rem] text-sm">
+            <table className="w-full min-w-[60rem] text-sm">
               <thead className="text-xs text-ink-3">
                 <tr className="border-b border-line">
                   <th className="px-4 py-2 text-start font-medium">من</th>
@@ -76,6 +84,8 @@ export default function Cash() {
                   <th className="px-4 py-2 text-end font-medium">المعدود</th>
                   <th className="px-4 py-2 text-end font-medium">الفرق</th>
                   <th className="px-4 py-2 text-start font-medium">قفلها</th>
+                  <th className="px-4 py-2 text-start font-medium">المراجعة</th>
+                  <th className="px-4 py-2" />
                 </tr>
               </thead>
               <tbody>
@@ -90,6 +100,25 @@ export default function Cash() {
                       {h.closedBy?.fullNameAr ?? "—"}
                       {h.notes && <p className="text-xs text-ink-3">{h.notes}</p>}
                     </td>
+                    <td className="px-4 py-3">
+                      <Tag tone={h.status === "RECONCILED" ? "ok" : "warn"}>{cashStatusLabel[h.status]}</Tag>
+                      {h.reconciledBy && (
+                        <p className="mt-1 text-xs text-ink-3">
+                          {h.reconciledBy.fullNameAr} ، {fmtDate(h.reconciledAt, true)}
+                        </p>
+                      )}
+                      {h.reviewNote && <p className="text-xs text-ink-3">{h.reviewNote}</p>}
+                    </td>
+                    <td className="px-4 py-3 text-end whitespace-nowrap">
+                      <a href={`/cash-sheet/${h.id}`} target="_blank" rel="noreferrer" className="text-cobalt underline-offset-2 hover:underline">
+                        تقرير التقفيل
+                      </a>
+                      {h.status === "CLOSED" && can(c.access, "finance.cash.review", h.branchId) && h.closedBy?.id !== c.user.id && (
+                        <Button className="ms-3" onClick={() => setReviewing(h)}>
+                          راجع
+                        </Button>
+                      )}
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -97,7 +126,48 @@ export default function Cash() {
           </div>
         </Panel>
       )}
+      <Dialog open={!!reviewing} onClose={() => setReviewing(null)} title="مراجعة تقفيل الخزنة">
+        {reviewing && <Review s={reviewing} cur={cur} onDone={() => setReviewing(null)} />}
+      </Dialog>
     </div>
+  );
+}
+
+function Review({ s, cur, onDone }: { s: CashSession; cur: string; onDone: () => void }) {
+  const [note, setNote] = useState("");
+  const review = useLabMutation((b: { note: string | null }) => labApi.post<CashSession>(`/v1/cash-sessions/${s.id}/review`, b), onDone);
+  const hasDiff = !!s.variance && piastres(s.variance.replace("-", "")) !== 0n;
+  const needNote = hasDiff && note.trim().length < 3;
+  return (
+    <form
+      className="space-y-3 text-sm"
+      onSubmit={(e) => {
+        e.preventDefault();
+        review.mutate({ note: note.trim() || null });
+      }}
+    >
+      <p className="text-ink-2">
+        قفلها {s.closedBy?.fullNameAr ?? "—"} في {fmtDate(s.closedAt, true)}. راجع تقرير التقفيل والفلوس اللي اتسلمت قبل ما توافق، لأن التقفيل بعد المراجعة مبيتعدلش.
+      </p>
+      <dl className="space-y-1">
+        <Line label="المتوقع">{s.expectedCash ? <Money amount={s.expectedCash} currency={cur} /> : "—"}</Line>
+        <Line label="المعدود">{s.countedCash ? <Money amount={s.countedCash} currency={cur} /> : "—"}</Line>
+        <Line label="الفرق">{s.variance ? <Variance v={s.variance} cur={cur} /> : "—"}</Line>
+      </dl>
+      {s.notes && <p className="rounded-md bg-bench p-2 text-ink-2">ملاحظة اللي قفل: {s.notes}</p>}
+      <Field label="ملاحظة المراجعة" hint={hasDiff ? "مطلوبة لأن فيه فرق: اكتب اتعمل إيه فيه." : "اختياري."}>
+        <Textarea value={note} maxLength={500} onChange={(e) => setNote(e.target.value)} />
+      </Field>
+      {review.isError && <Notice>{errorText(review.error)}</Notice>}
+      <div className="flex justify-end gap-2">
+        <Button type="button" onClick={onDone}>
+          إلغاء
+        </Button>
+        <Button tone="primary" busy={review.isPending} disabled={needNote}>
+          وافق على التقفيل
+        </Button>
+      </div>
+    </form>
   );
 }
 
@@ -149,6 +219,7 @@ function OpenDrawer({ s, cur, onClosed }: { s: Current; cur: string; onClosed: (
   const close = useLabMutation((b: { countedCash: string; notes: string | null }) => labApi.post<CashSession>(`/v1/cash-sessions/${s.id}/close`, b), onClosed);
   const ok = AMOUNT.test(counted.trim());
   const diff = ok ? piastres(counted.trim()) - piastres(s.expectedCash) : null;
+  const needReason = diff !== null && diff !== 0n && notes.trim().length < 3;
 
   return (
     <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
@@ -205,11 +276,11 @@ function OpenDrawer({ s, cur, onClosed }: { s: Current; cur: string; onClosed: (
               {diff === 0n ? "مظبوطة على المتوقع." : diff < 0n ? <>عجز <Money amount={fromPiastres(-diff)} currency={cur} /></> : <>زيادة <Money amount={fromPiastres(diff)} currency={cur} /></>}
             </p>
           )}
-          <Field label="ملاحظات" hint={diff !== null && diff !== 0n ? "اكتب سبب الفرق لو تعرفه." : "اختياري."}>
+          <Field label="ملاحظات" hint={diff !== null && diff !== 0n ? "مطلوبة لأن فيه فرق: اكتب سببه." : "اختياري."}>
             <Textarea value={notes} maxLength={500} onChange={(e) => setNotes(e.target.value)} />
           </Field>
           {close.isError && <Notice>{errorText(close.error)}</Notice>}
-          <Button tone="primary" busy={close.isPending} disabled={!ok}>
+          <Button tone="primary" busy={close.isPending} disabled={!ok || needReason}>
             اقفل الخزنة
           </Button>
         </form>
@@ -228,7 +299,10 @@ function ClosedNotice({ result, cur }: { result: CashSession; cur: string }) {
           <Variance v={result.variance} cur={cur} />
         </>
       )}
-      .
+      .{" "}
+      <a href={`/cash-sheet/${result.id}`} target="_blank" rel="noreferrer" className="font-medium underline">
+        اطبع تقرير التقفيل
+      </a>
     </Notice>
   );
 }

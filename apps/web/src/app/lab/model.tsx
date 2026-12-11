@@ -463,6 +463,84 @@ export interface CashSession {
   notes: string | null;
   openedBy: { id: string; fullNameAr: string };
   closedBy: { id: string; fullNameAr: string } | null;
+  reconciledAt: string | null;
+  reviewNote: string | null;
+  reconciledBy: { id: string; fullNameAr: string } | null;
+}
+export const cashStatusLabel: Record<CashSession["status"], string> = { OPEN: "مفتوحة", CLOSED: "مستنية مراجعة", RECONCILED: "اتراجعت" };
+
+/** The printable closing sheet of one drawer. */
+export interface CashSheet extends Omit<CashSession, "expectedCash">, CashTotals {
+  lab: { nameAr: string; nameEn: string };
+  branch: { nameAr: string; nameEn: string | null };
+  cashPayments: {
+    id: string;
+    paymentNo: string;
+    amount: string;
+    status: string;
+    paidAt: string | null;
+    receivedBy: string | null;
+    invoiceNo: string;
+    order: { id: string; orderNo: string } | null;
+    patient: { fullNameAr: string; patientNo: string } | null;
+  }[];
+  cashRefundList: {
+    id: string;
+    amount: string;
+    reason: string;
+    processedAt: string | null;
+    approvedBy: string | null;
+    requestedBy: string;
+    paymentNo: string;
+    invoiceNo: string;
+    order: { id: string; orderNo: string } | null;
+  }[];
+}
+
+export interface FinanceSummary {
+  currency: string;
+  timeZone: string;
+  from: string;
+  to: string;
+  branchId: string | null;
+  totals: {
+    billed: string;
+    invoices: number;
+    grossBeforeDiscount: string;
+    discounts: string;
+    collected: string;
+    payments: number;
+    refunded: string;
+    refunds: number;
+    net: string;
+    voided: string;
+    voidedInvoices: number;
+  };
+  byMethod: { method: PayMethod; count: number; collected: string; refunded: string; net: string }[];
+  daily: { date: string; invoices: number; billed: string; collected: string; refunded: string; net: string }[];
+  byBranch: { branchId: string; nameAr: string; billed: string; collected: string; refunded: string; net: string }[];
+  byCashier: { userId: string | null; name: string | null; count: number; amount: string; byMethod: Partial<Record<PayMethod, string>> }[];
+  topItems: { name: string; kind: "TEST" | "PACKAGE"; count: number; gross: string; discount: string; net: string }[];
+}
+
+export interface Receivables {
+  currency: string;
+  total: string;
+  count: number;
+  truncated: boolean;
+  buckets: { key: "0-7" | "8-30" | "31-90" | "90+"; count: number; amount: string }[];
+  invoices: {
+    id: string;
+    invoiceNo: string;
+    branch: string;
+    order: { id: string; orderNo: string } | null;
+    patient: { id: string; fullNameAr: string; patientNo: string; phone: string | null } | null;
+    total: string;
+    amountPaid: string;
+    balanceDue: string;
+    issuedAt: string | null;
+    ageDays: number;
+  }[];
 }
 export interface RefundRow {
   id: string;
