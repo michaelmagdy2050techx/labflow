@@ -30,16 +30,31 @@ const CloseBody = z
       .transform((v) => v || null),
   })
   .strict();
+const ReviewBody = z
+  .object({
+    note: z
+      .string()
+      .trim()
+      .max(500)
+      .nullable()
+      .optional()
+      .transform((v) => v || null),
+  })
+  .strict();
 const SettingsBody = z
   .object({ discountLimitPercent: z.string().trim().regex(/^(100|\d{1,2})(\.\d{1,2})?$/, 'نسبة من 0 لـ 100').refine((v) => new Decimal(v).lte(100), 'نسبة من 0 لـ 100') })
   .strict();
 
 const sessionSelect = {
   id: true, branchId: true, status: true, currency: true, openingFloat: true, expectedCash: true, countedCash: true, variance: true,
-  openedAt: true, closedAt: true, notes: true,
+  openedAt: true, closedAt: true, notes: true, reconciledAt: true, reviewNote: true,
   openedBy: { select: { id: true, fullNameAr: true } },
   closedBy: { select: { id: true, fullNameAr: true } },
+  reconciledBy: { select: { id: true, fullNameAr: true } },
 } as const;
+
+/** Working the drawer or reviewing its closings both let you see it. */
+const seesDrawer = (a: Access, branchId: string) => can(a, 'finance.cash', branchId) || can(a, 'finance.cash.review', branchId);
 
 /**
  * The branch cash drawer: opened with a float, every cash payment goes into the open drawer, and closing
@@ -55,9 +70,9 @@ export class CashController {
   ) {}
 
   @Get('cash-sessions')
-  @RequirePermission('finance.cash')
+  @RequirePermission('finance.cash', 'finance.cash.review')
   async list(@CurrentStaff() p: StaffPrincipal, @CurrentAccess() a: Access, @Query(new ZodPipe(BranchQuery)) q: z.output<typeof BranchQuery>) {
-    if (!can(a, 'finance.cash', q.branchId)) throw AppError.forbidden('OUT_OF_SCOPE', 'مش مسموحلك تشوف خزنة الفرع ده.');
+    if (!seesDrawer(a, q.branchId)) throw AppError.forbidden('OUT_OF_SCOPE', 'مش مسموحلك تشوف خزنة الفرع ده.');
     return this.db.read(p.tenantId, async (db) => {
       const rows = await db.cashSession.findMany({ where: { branchId: q.branchId }, orderBy: { openedAt: 'desc' }, take: 30, select: sessionSelect });
       const open = rows.find((r) => r.status === 'OPEN');
@@ -95,6 +110,9 @@ export class CashController {
       if (s.status !== 'OPEN') throw AppError.conflict('CASH_DRAWER_CLOSED', 'الخزنة دي اتقفلت قبل كده.');
       const t = await totals(db, s);
       const variance = new Decimal(b.countedCash).minus(t.expectedCash);
+      if (!variance.isZero() && (b.notes?.length ?? 0) < 3) {
+        throw AppError.badRequest('VARIANCE_NOTE_REQUIRED', 'فيه فرق بين المعدود والمتوقع. اكتب سببه في الملاحظات قبل ما تقفل.', { expectedCash: t.expectedCash, variance: money(variance) });
+      }
       const closed = await db.cashSession.update({
         where: { id },
         data: { status: 'CLOSED', expectedCash: t.expectedCash, countedCash: b.countedCash, variance: money(variance), closedById: p.userId, closedAt: new Date(), notes: b.notes },
@@ -106,6 +124,76 @@ export class CashController {
         db,
       );
       return { ...out(closed), ...t };
+    });
+  }
+
+  /** The closing sheet: the drawer's figures plus every cash payment and refund behind them. */
+  @Get('cash-sessions/:id')
+  @RequirePermission('finance.cash', 'finance.cash.review')
+  async detail(@CurrentStaff() p: StaffPrincipal, @CurrentAccess() a: Access, @Param('id', ParseUUIDPipe) id: string) {
+    return this.db.read(p.tenantId, async (db) => {
+      const s = await db.cashSession.findUnique({ where: { id }, select: { ...sessionSelect, branch: { select: { nameAr: true, nameEn: true } } } });
+      if (!s || !seesDrawer(a, s.branchId)) throw AppError.notFound();
+      const window = { gte: s.openedAt, ...(s.closedAt ? { lte: s.closedAt } : {}) };
+      const person = { select: { fullNameAr: true } } as const;
+      const [payments, refunds, lab] = await Promise.all([
+        db.payment.findMany({
+          where: { cashSessionId: id },
+          orderBy: { paidAt: 'asc' },
+          select: {
+            id: true, paymentNo: true, amount: true, status: true, paidAt: true, receivedBy: person,
+            invoice: { select: { invoiceNo: true, order: { select: { id: true, orderNo: true } }, patient: { select: { fullNameAr: true, patientNo: true } } } },
+          },
+        }),
+        db.refund.findMany({
+          where: { status: 'PROCESSED', processedAt: window, payment: { method: 'CASH', invoice: { branchId: s.branchId } } },
+          orderBy: { processedAt: 'asc' },
+          select: {
+            id: true, amount: true, reason: true, processedAt: true, approvedBy: person, requestedBy: person,
+            payment: { select: { paymentNo: true, invoice: { select: { invoiceNo: true, order: { select: { id: true, orderNo: true } } } } } },
+          },
+        }),
+        db.tenant.findFirstOrThrow({ select: { nameAr: true, nameEn: true } }),
+      ]);
+      const { branch, ...rest } = s;
+      return {
+        ...out(rest),
+        ...(await totals(db, s)),
+        lab,
+        branch,
+        cashPayments: payments.map((x) => ({
+          id: x.id, paymentNo: x.paymentNo, amount: money(x.amount.toString()), status: x.status, paidAt: x.paidAt, receivedBy: x.receivedBy?.fullNameAr ?? null,
+          invoiceNo: x.invoice.invoiceNo, order: x.invoice.order, patient: x.invoice.patient,
+        })),
+        cashRefundList: refunds.map((r) => ({
+          id: r.id, amount: money(r.amount.toString()), reason: r.reason, processedAt: r.processedAt, approvedBy: r.approvedBy?.fullNameAr ?? null, requestedBy: r.requestedBy.fullNameAr,
+          paymentNo: r.payment.paymentNo, invoiceNo: r.payment.invoice.invoiceNo, order: r.payment.invoice.order,
+        })),
+      };
+    });
+  }
+
+  /**
+   * A second person signs off a closed drawer (Accountant, Branch Manager…). The person who closed it cannot
+   * review their own closing. Reviewed closings are final.
+   */
+  @Post('cash-sessions/:id/review')
+  @HttpCode(200)
+  @RequirePermission('finance.cash.review')
+  async review(@CurrentStaff() p: StaffPrincipal, @CurrentAccess() a: Access, @Param('id', ParseUUIDPipe) id: string, @Body(new ZodPipe(ReviewBody)) b: z.output<typeof ReviewBody>, @Meta() meta: RequestMeta) {
+    return this.db.tx(p.tenantId, async (db) => {
+      await db.$executeRaw`SELECT 1 FROM "CashSession" WHERE "id" = ${id}::uuid FOR UPDATE`;
+      const s = await db.cashSession.findUnique({ where: { id }, select: { branchId: true, status: true, closedById: true, variance: true } });
+      if (!s || !can(a, 'finance.cash.review', s.branchId)) throw AppError.notFound();
+      if (s.status === 'OPEN') throw AppError.conflict('CASH_DRAWER_OPEN', 'الخزنة لسه مفتوحة. اقفلها الأول.');
+      if (s.status === 'RECONCILED') throw AppError.conflict('CASH_ALREADY_REVIEWED', 'التقفيل ده اتراجع قبل كده.');
+      if (s.closedById === p.userId) throw AppError.forbidden('SELF_REVIEW', 'مينفعش تراجع تقفيل انت اللي عملته. لازم حد تاني يراجعه.');
+      if (s.variance && !new Decimal(s.variance.toString()).isZero() && (b.note?.length ?? 0) < 3) {
+        throw AppError.badRequest('REVIEW_NOTE_REQUIRED', 'التقفيل ده فيه فرق. اكتب ملاحظة المراجعة (اتعمل إيه في الفرق).');
+      }
+      const done = await db.cashSession.update({ where: { id }, data: { status: 'RECONCILED', reconciledById: p.userId, reconciledAt: new Date(), reviewNote: b.note }, select: sessionSelect });
+      await this.audit.record(p.tenantId, { actorType: 'STAFF', actorId: p.userId, action: 'cash.review', entityType: 'CashSession', entityId: id, metadata: { variance: moneyOrNull(s.variance), note: b.note }, meta }, db);
+      return out(done);
     });
   }
 
@@ -139,7 +227,7 @@ async function totals(db: TenantClient, s: Session) {
   // Payments by card etc. taken at this branch while the drawer was open, for the day's closing sheet.
   const other = await db.payment.groupBy({
     by: ['method'],
-    where: { cashSessionId: null, invoice: { branchId: s.branchId }, paidAt: { gte: s.openedAt, ...(s.closedAt ? { lte: s.closedAt } : {}) } },
+    where: { cashSessionId: null, status: { in: ['SUCCEEDED', 'PARTIALLY_REFUNDED', 'REFUNDED'] }, invoice: { branchId: s.branchId }, paidAt: { gte: s.openedAt, ...(s.closedAt ? { lte: s.closedAt } : {}) } },
     _sum: { amount: true },
     _count: true,
   });

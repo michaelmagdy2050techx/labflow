@@ -8,10 +8,11 @@ import { type Access, can, RbacService } from './rbac.service.js';
 const REQUIRE_PERMISSION = 'requirePermission';
 
 /**
- * The signed-in staff member must hold this permission in at least one branch. Branch-level checks
- * (is it allowed in *this* branch?) are done by the service with `can(access, key, branchId)`.
+ * The signed-in staff member must hold this permission (or, given several, any one of them) in at least one
+ * branch. Branch-level checks (is it allowed in *this* branch?) are done by the service with
+ * `can(access, key, branchId)`. Two-step freshness is demanded only when every key the user holds is sensitive.
  */
-export const RequirePermission = (key: string): MethodDecorator & ClassDecorator => SetMetadata(REQUIRE_PERMISSION, key);
+export const RequirePermission = (...keys: [string, ...string[]]): MethodDecorator & ClassDecorator => SetMetadata(REQUIRE_PERMISSION, keys);
 
 declare global {
   // eslint-disable-next-line @typescript-eslint/no-namespace
@@ -38,14 +39,15 @@ export class PermissionGuard implements CanActivate {
   ) {}
 
   async canActivate(ctx: ExecutionContext): Promise<boolean> {
-    const key = this.reflector.getAllAndOverride<string | undefined>(REQUIRE_PERMISSION, [ctx.getHandler(), ctx.getClass()]);
-    if (!key) return true;
+    const keys = this.reflector.getAllAndOverride<string[] | undefined>(REQUIRE_PERMISSION, [ctx.getHandler(), ctx.getClass()]);
+    if (!keys?.length) return true;
     const req = ctx.switchToHttp().getRequest<Request>();
     const p = req.principal;
     if (p?.kind !== 'staff') throw AppError.forbidden();
     const access = await this.rbac.forUser(p.tenantId, p.userId);
-    if (!can(access, key)) throw AppError.forbidden('PERMISSION_DENIED', 'مش مسموحلك تعمل ده. كلّم مدير المعمل لو محتاج الصلاحية دي.');
-    if (SENSITIVE.has(key)) assertFreshMfa(req);
+    const held = keys.filter((k) => can(access, k));
+    if (!held.length) throw AppError.forbidden('PERMISSION_DENIED', 'مش مسموحلك تعمل ده. كلّم مدير المعمل لو محتاج الصلاحية دي.');
+    if (held.every((k) => SENSITIVE.has(k))) assertFreshMfa(req);
     req.access = access;
     return true;
   }

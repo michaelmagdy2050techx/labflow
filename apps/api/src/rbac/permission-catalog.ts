@@ -82,6 +82,7 @@ export const PERMISSIONS: readonly PermissionDef[] = [
   p('finance.refunds.request', 'طلب استرداد', 'Request refunds'),
   p('finance.refunds.approve', 'اعتماد الاسترداد', 'Approve refunds', true),
   p('finance.cash', 'الخزنة والتقفيل اليومي', 'Cash sessions and daily closing'),
+  p('finance.cash.review', 'مراجعة واعتماد تقفيل الخزنة', 'Review and sign off cash closings', true),
   p('finance.expenses.submit', 'تسجيل مصروفات', 'Submit expenses'),
   p('finance.expenses.approve', 'اعتماد المصروفات', 'Approve expenses', true),
   p('finance.suppliers', 'مدفوعات الموردين', 'Supplier payments'),

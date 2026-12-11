@@ -1109,6 +1109,7 @@ model User {
   criticalResultsNotified Result[]             @relation("ResultCriticalNotifiedBy")
   cashSessionsOpened      CashSession[]        @relation("CashOpenedBy")
   cashSessionsClosed      CashSession[]        @relation("CashClosedBy")
+  cashSessionsReconciled  CashSession[]        @relation("CashReconciledBy")
   refundsRequested        Refund[]             @relation("RefundRequestedBy")
   refundsApproved         Refund[]             @relation("RefundApprovedBy")
   employee                Employee?
@@ -2399,12 +2400,16 @@ model CashSession {
   closedById     String?           @db.Uuid
   closedAt       DateTime?
   reconciledById String?           @db.Uuid
+  reconciledAt   DateTime?
+  /// What the reviewer wrote when signing off the closing.
+  reviewNote     String?
   notes          String?
 
   tenant   Tenant    @relation(fields: [tenantId], references: [id], onDelete: Restrict)
   branch   Branch    @relation(fields: [tenantId, branchId], references: [tenantId, id], onDelete: Restrict)
   openedBy User      @relation("CashOpenedBy", fields: [tenantId, openedById], references: [tenantId, id], onDelete: Restrict)
   closedBy User?     @relation("CashClosedBy", fields: [tenantId, closedById], references: [tenantId, id], onDelete: Restrict)
+  reconciledBy User? @relation("CashReconciledBy", fields: [tenantId, reconciledById], references: [tenantId, id], onDelete: Restrict)
   payments Payment[]
 
   @@unique([tenantId, id])
