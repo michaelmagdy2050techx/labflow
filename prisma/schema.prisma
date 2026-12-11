@@ -1911,6 +1911,8 @@ model Order {
   priority          OrderPriority @default(ROUTINE)
   source            BookingSource
   clinicalNotes     String?
+  /// Code printed on the patient's receipt that opens the online results; AES-GCM sealed with the tenant key.
+  resultAccessCode  String?
   currency          String        @db.Char(3)
   subtotal          Decimal       @db.Decimal(14, 2)
   discountTotal     Decimal       @default(0) @db.Decimal(14, 2)

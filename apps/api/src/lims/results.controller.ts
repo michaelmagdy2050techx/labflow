@@ -169,15 +169,57 @@ export class ResultsController {
     return { notice: outcome, notifications: await this.db.read(p.tenantId, (db) => this.patientNotices(db, id)) };
   }
 
+  /** The code printed on the receipt that opens the online results (created on first print). */
+  @Get('orders/:id/access-code')
+  @RequirePermission('orders.read')
+  async accessCode(@CurrentStaff() p: StaffPrincipal, @CurrentAccess() a: Access, @Param('id', ParseUUIDPipe) id: string, @Meta() meta: RequestMeta) {
+    return this.db.tx(p.tenantId, async (db) => {
+      const o = await db.order.findUnique({ where: { id }, select: { branchId: true } });
+      if (!o || !can(a, 'orders.read', o.branchId)) throw AppError.notFound();
+      const code = await this.notices.accessCode(db, p.tenantId, id);
+      await this.audit.record(p.tenantId, { actorType: 'STAFF', actorId: p.userId, action: 'order.access_code.view', entityType: 'Order', entityId: id, meta }, db);
+      return { code };
+    });
+  }
+
+  /** A new receipt code, e.g. when the patient lost the receipt; the old one stops working. */
+  @Post('orders/:id/access-code/rotate')
+  @HttpCode(200)
+  @RequirePermission('reports.manage')
+  async rotateAccessCode(@CurrentStaff() p: StaffPrincipal, @CurrentAccess() a: Access, @Param('id', ParseUUIDPipe) id: string, @Meta() meta: RequestMeta) {
+    return this.db.tx(p.tenantId, async (db) => {
+      const o = await db.order.findUnique({ where: { id }, select: { branchId: true } });
+      if (!o || !can(a, 'reports.manage', o.branchId)) throw AppError.notFound();
+      const code = await this.notices.rotateAccessCode(db, p.tenantId, id);
+      await this.audit.record(p.tenantId, { actorType: 'STAFF', actorId: p.userId, action: 'order.access_code.rotate', entityType: 'Order', entityId: id, meta }, db);
+      return { code };
+    });
+  }
+
+  /** A result link the lab hands over itself (copy, or the lab's own WhatsApp); it opens with the receipt code. */
+  @Post('orders/:id/result-link')
+  @HttpCode(200)
+  @RequirePermission('reports.manage')
+  async resultLink(@CurrentStaff() p: StaffPrincipal, @CurrentAccess() a: Access, @Param('id', ParseUUIDPipe) id: string, @Req() req: Request, @Meta() meta: RequestMeta) {
+    return this.db.tx(p.tenantId, async (db) => {
+      const o = await db.order.findUnique({ where: { id }, select: { branchId: true, status: true } });
+      if (!o || !can(a, 'reports.manage', o.branchId)) throw AppError.notFound();
+      if (o.status === 'CANCELLED') throw AppError.conflict('ORDER_CANCELLED', 'الطلب ملغي.');
+      const link = await this.notices.manualLink(db, p.tenantId, id, publicHost(req));
+      await this.audit.record(p.tenantId, { actorType: 'STAFF', actorId: p.userId, action: 'report.link_issued', entityType: 'Order', entityId: id, meta }, db);
+      return { ...link, notifications: await this.patientNotices(db, id) };
+    });
+  }
+
   /** Messages sent to the patient about an order's results, newest first, addresses masked. */
   @Get('orders/:id/patient-notices')
   @RequirePermission('reports.manage')
   async patientNoticeList(@CurrentStaff() p: StaffPrincipal, @CurrentAccess() a: Access, @Param('id', ParseUUIDPipe) id: string) {
     return this.db.read(p.tenantId, async (db) => {
-      const o = await db.order.findUnique({ where: { id }, select: { branchId: true, patient: { select: { email: true } } } });
+      const o = await db.order.findUnique({ where: { id }, select: { branchId: true, patient: { select: { email: true, phone: true } } } });
       if (!o || !can(a, 'reports.manage', o.branchId)) throw AppError.notFound();
       const released = await db.report.count({ where: { orderId: id, status: { not: 'REVOKED' } } });
-      return { released: released > 0, email: o.patient.email ? maskEmail(o.patient.email) : null, notifications: await this.patientNotices(db, id) };
+      return { released: released > 0, email: o.patient.email ? maskEmail(o.patient.email) : null, hasPhone: !!o.patient.phone, notifications: await this.patientNotices(db, id) };
     });
   }
 

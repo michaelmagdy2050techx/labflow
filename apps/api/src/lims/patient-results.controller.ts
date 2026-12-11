@@ -16,7 +16,7 @@ import { InjectRedis, RedisService } from '../redis/redis.module.js';
 import { TenantRoute } from '../tenancy/surface.js';
 import { RequestContextStore } from '../tenancy/tenant-context.js';
 import { loadReport, patientCopy } from './report-data.js';
-import { linkInvalid, maskEmail, ResultNotifyService } from './result-notify.service.js';
+import { linkInvalid, maskEmail, normalizeReceiptCode, RECEIPT_CODE_LENGTH, ResultNotifyService } from './result-notify.service.js';
 
 const CODE_TTL_MS = 10 * 60_000;
 const MAX_ATTEMPTS = 5;
@@ -26,6 +26,7 @@ const token = z.string().trim().min(40).max(200);
 const TokenBody = z.object({ token }).strict();
 const VerifyBody = z.object({ token, verificationId: z.uuid(), code: z.string().trim().max(10) }).strict();
 const ReportBody = z.object({ token, accessToken: z.string().min(20).max(100) }).strict();
+const ReceiptBody = z.object({ token, code: z.string().trim().min(1).max(20) }).strict();
 
 const codeInvalid = (): AppError => AppError.badRequest('OTP_INVALID', 'الكود غلط أو انتهى. اطلب كود جديد.');
 const accessExpired = (): AppError => new AppError(401, 'RESULT_ACCESS_EXPIRED', 'الجلسة خلصت. اطلب كود جديد عشان تفتح النتايج تاني.');
@@ -63,7 +64,7 @@ export class PatientResultsController {
     return this.db.read(tenantId, async (db) => {
       const link = await this.links.findLink(db, b.token);
       const lab = await db.tenant.findFirstOrThrow({ select: { nameAr: true, nameEn: true } });
-      return { lab, email: link.email ? maskEmail(link.email) : null };
+      return { lab, email: link.email ? maskEmail(link.email) : null, receiptCode: link.hasReceiptCode };
     });
   }
 
@@ -122,9 +123,34 @@ export class PatientResultsController {
     const used = await this.db.tx(tenantId, (db) => db.otpChallenge.updateMany({ where: { id: b.verificationId, consumedAt: null }, data: { consumedAt: new Date() } }));
     if (!used.count) throw codeInvalid();
 
+    return this.grant(tenantId, linkId, patientId, 'EMAIL_CODE', meta);
+  }
+
+  /**
+   * The other way in, for patients without email: the code printed on their receipt. Guesses are limited
+   * per link, per order (a new link does not reset it) and per address; the count is spent before checking.
+   */
+  @Post('verify-receipt')
+  @HttpCode(200)
+  async verifyReceipt(@Body(new ZodPipe(ReceiptBody)) b: z.output<typeof ReceiptBody>, @Meta() meta: RequestMeta) {
+    const tenantId = RequestContextStore.tenant().id;
+    const link = await this.db.read(tenantId, (db) => this.links.findLink(db, b.token));
+    await this.rateLimit.consume(`result-receipt:${link.id}`, 5, 3600);
+    await this.rateLimit.consume(`result-receipt-order:${link.orderId}`, 10, 86_400);
+    if (meta.ip) await this.rateLimit.consume(`result-receipt-ip:${meta.ip}`, 20, 3600);
+    const code = normalizeReceiptCode(b.code);
+    const ok = code.length === RECEIPT_CODE_LENGTH && (await this.db.read(tenantId, (db) => this.links.checkAccessCode(db, tenantId, link.orderId, code)));
+    if (!ok) {
+      await this.audit.record(tenantId, { actorType: 'ANONYMOUS', action: 'result_link.receipt_code_failed', entityType: 'ReportAccessLink', entityId: link.id, meta });
+      throw AppError.badRequest('RECEIPT_CODE_INVALID', 'الكود ده مش مطابق للي على إيصال الطلب ده. راجعه حرف حرف.');
+    }
+    return this.grant(tenantId, link.id, link.patientId, 'RECEIPT_CODE', meta);
+  }
+
+  private async grant(tenantId: string, linkId: string, patientId: string, method: 'EMAIL_CODE' | 'RECEIPT_CODE', meta: RequestMeta) {
     const accessToken = randomBytes(32).toString('base64url');
     await this.redis.set(this.accessKey(accessToken), JSON.stringify({ tenantId, linkId }), 'EX', ACCESS_TTL_S);
-    await this.audit.record(tenantId, { actorType: 'PATIENT', actorId: patientId, action: 'result_link.verify', entityType: 'ReportAccessLink', entityId: linkId, meta });
+    await this.audit.record(tenantId, { actorType: 'PATIENT', actorId: patientId, action: 'result_link.verify', entityType: 'ReportAccessLink', entityId: linkId, metadata: { method }, meta });
     return { accessToken, expiresInSeconds: ACCESS_TTL_S };
   }
 

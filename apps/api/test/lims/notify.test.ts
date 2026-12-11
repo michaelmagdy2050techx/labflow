@@ -172,6 +172,61 @@ describe('patient result notices, result links and report verification', () => {
     expect(rep.results[0]).toMatchObject({ value: '102', status: 'AMENDED' });
   });
 
+  it('opens with the receipt code for patients without email, through a link the lab hands over', async () => {
+    const pid = await newPatient(null);
+    const { order } = await approvedOrder(pid, '77');
+    const first = await s.owner.get(`/api/v1/orders/${order}/access-code`);
+    expect(first.body.code).toMatch(/^[2-9A-HJKMNP-Z]{8}$/);
+    expect((await reception.get(`/api/v1/orders/${order}/access-code`)).body.code).toBe(first.body.code); // reprints show the same code
+    expect((await other.owner.get(`/api/v1/orders/${order}/access-code`)).status).toBe(404);
+    const code = first.body.code as string;
+
+    expect((await reviewer.post(`/api/v1/orders/${order}/release`, { allowUnpaid: true })).body.notice).toBe('NO_EMAIL');
+    expect((await tech.post(`/api/v1/orders/${order}/result-link`)).status).toBe(403);
+    expect((await other.owner.post(`/api/v1/orders/${order}/result-link`)).status).toBe(404);
+    const made = await reception.post(`/api/v1/orders/${order}/result-link`);
+    expect(made.status).toBe(200);
+    expect(made.body.whatsappTo).toMatch(/^20\d{10}$/);
+    expect(made.body.message).toContain(made.body.url);
+    expect(made.body.message).not.toMatch(/77|جلوكوز|glucose/i);
+    expect(made.body.message).not.toContain(code);
+    expect(made.body.notifications[0]).toMatchObject({ templateKey: 'result_link_manual', channel: 'IN_APP', status: 'SENT', to: null });
+    const token = linkIn(made.body.url)!;
+
+    const patient = new HostClient(t.app, s.lab.host);
+    expect((await patient.post('/api/v1/public/results/open', { token })).body).toMatchObject({ email: null, receiptCode: true });
+    expect((await patient.post('/api/v1/public/results/code', { token })).body.error.code).toBe('NO_EMAIL');
+    expect((await patient.post('/api/v1/public/results/verify-receipt', { token, code: 'ZZZZZZZZ' })).body.error.code).toBe('RECEIPT_CODE_INVALID');
+    const typed = `${code.slice(0, 4).toLowerCase()}-${code.slice(4)}`; // as a person types it from paper
+    const ok = await patient.post('/api/v1/public/results/verify-receipt', { token, code: typed });
+    expect(ok.status).toBe(200);
+    const rep = await patient.post('/api/v1/public/results/report', { token, accessToken: ok.body.accessToken });
+    expect(rep.body.results[0]).toMatchObject({ value: '77' });
+
+    // a lost receipt: a new code, and the old one no longer opens anything
+    const rotated = await reception.post(`/api/v1/orders/${order}/access-code/rotate`);
+    expect(rotated.body.code).not.toBe(code);
+    expect((await tech.post(`/api/v1/orders/${order}/access-code/rotate`)).status).toBe(403);
+    expect((await patient.post('/api/v1/public/results/verify-receipt', { token, code })).body.error.code).toBe('RECEIPT_CODE_INVALID');
+    expect((await patient.post('/api/v1/public/results/verify-receipt', { token, code: rotated.body.code })).status).toBe(200);
+  });
+
+  it('limits receipt code guesses per link and per order, even across new links', async () => {
+    const { order } = await approvedOrder(await newPatient(null));
+    await s.owner.get(`/api/v1/orders/${order}/access-code`);
+    await reviewer.post(`/api/v1/orders/${order}/release`, { allowUnpaid: true });
+    const patient = new HostClient(t.app, s.lab.host);
+    const guess = async (token: string) => (await patient.post('/api/v1/public/results/verify-receipt', { token, code: 'ZZZZZZZZ' })).status;
+    const one = linkIn((await reception.post(`/api/v1/orders/${order}/result-link`)).body.url)!;
+    for (let i = 0; i < 5; i++) expect(await guess(one)).toBe(400);
+    expect(await guess(one)).toBe(429);
+    const two = linkIn((await reception.post(`/api/v1/orders/${order}/result-link`)).body.url)!;
+    for (let i = 0; i < 5; i++) expect(await guess(two)).toBe(400);
+    // ten wrong codes for this order today: a third link does not buy more guesses
+    const three = linkIn((await reception.post(`/api/v1/orders/${order}/result-link`)).body.url)!;
+    expect(await guess(three)).toBe(429);
+  });
+
   it('verifies a printed report by its code: genuine, current or replaced, without results or the full name', async () => {
     const { order, resultId } = await approvedOrder(await newPatient(null), '88');
     await reviewer.post(`/api/v1/orders/${order}/release`, { allowUnpaid: true });
