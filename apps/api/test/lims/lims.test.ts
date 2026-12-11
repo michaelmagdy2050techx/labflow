@@ -116,7 +116,7 @@ describe('specimens and results', () => {
     expect(reasons.length).toBeGreaterThanOrEqual(5);
     const hemolyzed = reasons.find((x: { code: string }) => x.code === 'HEMOLYZED').id;
     const o = await newOrder(['GLU']);
-    const [sp] = await toBench(o);
+    const sp = (await toBench(o))[0]!;
     const typed = await tech.put(`/api/v1/results/${result(await sheet(o), 'GLU').id}`, { value: '90', version: 0 });
     expect(typed.status).toBe(200);
     const rej = await tech.post(`/api/v1/specimens/${sp.id}/reject`, { reasonId: hemolyzed, note: 'لون أحمر' });

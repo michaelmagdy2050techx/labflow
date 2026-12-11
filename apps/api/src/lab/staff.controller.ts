@@ -19,18 +19,8 @@ import { OWNER_ROLE } from '../rbac/role-templates.js';
 import { TenantRoute } from '../tenancy/surface.js';
 import { RequestContextStore } from '../tenancy/tenant-context.js';
 import { assertBranchesInScope, assertCanGrant, lockLimit, scopeOf } from './scope.js';
+import { publicHost } from '../common/public-host.js';
 import { type IssuedLink, SetupLinkService } from './setup-links.service.js';
-
-/**
- * Host (with port) the manager is using, for links back to this lab. The Host header already resolved to
- * this lab; anything that does not match the resolved hostname falls back to it.
- */
-function publicHost(req: Request): string {
-  const resolved = RequestContextStore.get()!.host;
-  const raw = (req.headers.host ?? '').toLowerCase();
-  const m = /^([a-z0-9.-]+)(:\d{1,5})?$/.exec(raw);
-  return m && m[1] === resolved ? raw : resolved;
-}
 
 const RoleAssignment = z.object({ roleId: z.uuid(), branchId: z.uuid().nullable().default(null) }).strict();
 const contact = {

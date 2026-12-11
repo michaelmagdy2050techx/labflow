@@ -1,5 +1,5 @@
-import { randomBytes } from 'node:crypto';
-import { Body, Controller, Get, HttpCode, Param, ParseUUIDPipe, Post, Put, Query } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Param, ParseUUIDPipe, Post, Put, Query, Req } from '@nestjs/common';
+import type { Request } from 'express';
 import { ApiTags } from '@nestjs/swagger';
 import { Decimal } from 'decimal.js';
 import { z } from 'zod';
@@ -13,9 +13,13 @@ import { ZodPipe } from '../common/zod.pipe.js';
 import { type TenantClient, TenantDb } from '../database/tenant-db.service.js';
 import { CurrentAccess, RequirePermission } from '../rbac/permission.guard.js';
 import { type Access, branchesWith, can } from '../rbac/rbac.service.js';
-import type { ResultGetPayload } from '../generated/prisma/models/Result.js';
 import { TenantRoute } from '../tenancy/surface.js';
 import { approvedRanges, AT_LAB, canSeeOrder, patientAt, recomputeCalculated, syncOrder } from './lifecycle.js';
+import { loadReport } from './report-data.js';
+import { newVerificationCode } from './report-verify.controller.js';
+import { maskEmail, type NoticeOutcome, type PreparedNotice, ResultNotifyService } from './result-notify.service.js';
+import { publicHost } from '../common/public-host.js';
+import { dec, person, resultOut, resultSelect, sortResults } from './result-shape.js';
 import { isCriticalFlag, numericFlag, pickRange, type RangeRow, rangeText } from './reference.js';
 
 const text = (max: number) =>
@@ -38,13 +42,13 @@ const ValueFields = {
   comment: text(500),
 };
 const EntryBody = z.object({ ...ValueFields, version: z.number().int().min(0) }).strict();
-const AmendBody = z.object({ ...ValueFields, version: z.number().int().min(0), reason: z.string().trim().min(5, 'اكتب سبب التعديل').max(300) }).strict();
+const AmendBody = z.object({ ...ValueFields, version: z.number().int().min(0), reason: z.string().trim().min(5, 'اكتب سبب التعديل').max(300), notifyPatient: z.boolean().default(true) }).strict();
 const DecisionBody = z
   .object({ decision: z.enum(['APPROVED', 'RETURNED']), comment: text(300) })
   .strict()
   .refine((b) => b.decision === 'APPROVED' || b.comment, { path: ['comment'], message: 'اكتب سبب الرجوع عشان اللي هيعدّل يعرف' });
 const CriticalBody = z.object({ notifiedTo: z.string().trim().min(3, 'اكتب اسم اللي اتبلّغ وصفته').max(120), note: text(300) }).strict();
-const ReleaseBody = z.object({ allowUnpaid: z.boolean().default(false) }).strict();
+const ReleaseBody = z.object({ allowUnpaid: z.boolean().default(false), notifyPatient: z.boolean().default(true) }).strict();
 const WorklistQuery = z.object({
   branchId: z.uuid().optional(),
   stage: z.enum(['entry', 'review', 'approve', 'release']).default('entry'),
@@ -62,25 +66,6 @@ const STAGE: Record<z.output<typeof WorklistQuery>['stage'], Status[]> = {
 };
 const LOCKED: Status[] = ['APPROVED', 'RELEASED', 'AMENDED', 'CANCELLED'];
 
-const person = { select: { id: true, fullNameAr: true } } as const;
-const resultSelect = {
-  id: true, orderId: true, status: true, valueNumeric: true, valueText: true, optionId: true, unit: true, refLow: true, refHigh: true, refText: true, flag: true,
-  isCritical: true, criticalNotifiedAt: true, criticalNotifiedTo: true, comment: true, currentVersion: true, enteredAt: true, releasedAt: true, source: true,
-  enteredBy: person, criticalNotifiedBy: person,
-  option: { select: { id: true, valueAr: true, valueEn: true } },
-  specimen: { select: { id: true, barcode: true, status: true, receivedAtBranchId: true, collectedAt: true } },
-  test: {
-    select: {
-      id: true, code: true, nameAr: true, nameEn: true, resultType: true, decimals: true, defaultUnit: true, calculationFormula: true,
-      category: { select: { id: true, nameAr: true, nameEn: true, sortOrder: true } },
-      testOptions: { orderBy: { sortOrder: 'asc' as const }, select: { id: true, valueAr: true, valueEn: true, isAbnormal: true } },
-    },
-  },
-  resultApprovals: { orderBy: { at: 'desc' as const }, take: 1, select: { stage: true, decision: true, comment: true, version: true, at: true, actor: person } },
-} as const;
-
-const dec = (v: { toString(): string } | null, places?: number) => (v == null ? null : places === undefined ? new Decimal(v.toString()).toString() : new Decimal(v.toString()).toFixed(places));
-
 /**
  * Results from entry to release. Flags come only from the lab's approved reference ranges, matched to the
  * patient's sex and age when the specimen was taken, and the range used is copied onto the result. Every
@@ -93,6 +78,7 @@ export class ResultsController {
   constructor(
     private readonly db: TenantDb,
     private readonly audit: AuditService,
+    private readonly notices: ResultNotifyService,
   ) {}
 
   /** Orders with work at this stage, among specimens the reader's branches received. */
@@ -164,6 +150,37 @@ export class ResultsController {
     });
   }
 
+  /** Sends the result link again (a new link; the old one stops working), e.g. after the patient's email was added. */
+  @Post('orders/:id/notify-patient')
+  @HttpCode(200)
+  @RequirePermission('reports.manage')
+  async notifyPatient(@CurrentStaff() p: StaffPrincipal, @CurrentAccess() a: Access, @Param('id', ParseUUIDPipe) id: string, @Req() req: Request, @Meta() meta: RequestMeta) {
+    const notice = await this.db.tx(p.tenantId, async (db) => {
+      const o = await db.order.findUnique({ where: { id }, select: { branchId: true, status: true } });
+      if (!o || !can(a, 'reports.manage', o.branchId)) throw AppError.notFound();
+      if (o.status === 'CANCELLED') throw AppError.conflict('ORDER_CANCELLED', 'الطلب ملغي.');
+      const n = await this.notices.prepare(db, p.tenantId, id, publicHost(req), 'result_ready');
+      if (!n) throw AppError.conflict('NO_EMAIL', 'المريض ملوش إيميل متسجل. ضيفه من صفحة المريض وابعت تاني.');
+      await this.audit.record(p.tenantId, { actorType: 'STAFF', actorId: p.userId, action: 'report.notify', entityType: 'Order', entityId: id, metadata: { notificationId: n.notificationId }, meta }, db);
+      return n;
+    });
+    const outcome = await this.notices.deliver(p.tenantId, notice);
+    if (outcome === 'FAILED') throw new AppError(503, 'EMAIL_NOT_SENT', 'مقدرناش نبعت الإيميل دلوقتي. جرب كمان شوية.');
+    return { notice: outcome, notifications: await this.db.read(p.tenantId, (db) => this.patientNotices(db, id)) };
+  }
+
+  /** Messages sent to the patient about an order's results, newest first, addresses masked. */
+  @Get('orders/:id/patient-notices')
+  @RequirePermission('reports.manage')
+  async patientNoticeList(@CurrentStaff() p: StaffPrincipal, @CurrentAccess() a: Access, @Param('id', ParseUUIDPipe) id: string) {
+    return this.db.read(p.tenantId, async (db) => {
+      const o = await db.order.findUnique({ where: { id }, select: { branchId: true, patient: { select: { email: true } } } });
+      if (!o || !can(a, 'reports.manage', o.branchId)) throw AppError.notFound();
+      const released = await db.report.count({ where: { orderId: id, status: { not: 'REVOKED' } } });
+      return { released: released > 0, email: o.patient.email ? maskEmail(o.patient.email) : null, notifications: await this.patientNotices(db, id) };
+    });
+  }
+
   /** Records who was told about a critical value and when; required before a critical result is approved. */
   @Post('results/:id/critical-notification')
   @HttpCode(200)
@@ -224,8 +241,8 @@ export class ResultsController {
   @Post('orders/:id/release')
   @HttpCode(200)
   @RequirePermission('results.approve')
-  async release(@CurrentStaff() p: StaffPrincipal, @CurrentAccess() a: Access, @Param('id', ParseUUIDPipe) id: string, @Body(new ZodPipe(ReleaseBody)) b: z.output<typeof ReleaseBody>, @Meta() meta: RequestMeta) {
-    return this.db.tx(p.tenantId, async (db) => {
+  async release(@CurrentStaff() p: StaffPrincipal, @CurrentAccess() a: Access, @Param('id', ParseUUIDPipe) id: string, @Body(new ZodPipe(ReleaseBody)) b: z.output<typeof ReleaseBody>, @Req() req: Request, @Meta() meta: RequestMeta) {
+    const { notice } = await this.db.tx(p.tenantId, async (db) => {
       const o = await db.order.findUnique({ where: { id }, select: { id: true, status: true, branchId: true } });
       if (!o || !(await canSeeOrder(db, a, 'results.read', o))) throw AppError.notFound();
       if (o.status === 'CANCELLED') throw AppError.conflict('ORDER_CANCELLED', 'الطلب ملغي.');
@@ -243,16 +260,17 @@ export class ResultsController {
       const report = await this.issueReport(db, p, id, null);
       await this.audit.record(p.tenantId, { actorType: 'STAFF', actorId: p.userId, action: 'results.release', entityType: 'Order', entityId: id, metadata: { results: approved.length, report: report.version, unpaid: !!b.allowUnpaid && !!inv }, meta }, db);
       await syncOrder(db, id);
-      return this.orderSheet(db, id, a);
+      return { notice: b.notifyPatient ? await this.notices.prepare(db, p.tenantId, id, publicHost(req), 'result_ready') : undefined };
     });
+    return this.afterRelease(p, a, id, notice);
   }
 
   /** Corrects a released result: a new version with a reason, and a new report version that replaces the old. */
   @Post('results/:id/amend')
   @HttpCode(200)
   @RequirePermission('results.amend')
-  async amend(@CurrentStaff() p: StaffPrincipal, @CurrentAccess() a: Access, @Param('id', ParseUUIDPipe) id: string, @Body(new ZodPipe(AmendBody)) b: z.output<typeof AmendBody>, @Meta() meta: RequestMeta) {
-    return this.db.tx(p.tenantId, async (db) => {
+  async amend(@CurrentStaff() p: StaffPrincipal, @CurrentAccess() a: Access, @Param('id', ParseUUIDPipe) id: string, @Body(new ZodPipe(AmendBody)) b: z.output<typeof AmendBody>, @Req() req: Request, @Meta() meta: RequestMeta) {
+    const { orderId, notice } = await this.db.tx(p.tenantId, async (db) => {
       const r = await this.lock(db, id, a, 'results.amend');
       if (r.status !== 'RELEASED' && r.status !== 'AMENDED') throw AppError.conflict('RESULT_STATE', 'التعديل الرسمي للنتايج اللي اتصدرت بس.');
       if (r.test.resultType === 'CALCULATED') throw AppError.conflict('RESULT_CALCULATED', 'عدّل التحاليل اللي النتيجة دي محسوبة منها.');
@@ -265,8 +283,9 @@ export class ResultsController {
       const report = await this.issueReport(db, p, r.orderId, b.reason);
       await this.audit.record(p.tenantId, { actorType: 'STAFF', actorId: p.userId, action: 'result.amend', entityType: 'Result', entityId: id, metadata: { version, reason: b.reason, report: report.version }, meta }, db);
       await syncOrder(db, r.orderId);
-      return this.orderSheet(db, r.orderId, a);
+      return { orderId: r.orderId, notice: b.notifyPatient ? await this.notices.prepare(db, p.tenantId, r.orderId, publicHost(req), 'result_amended') : undefined };
     });
+    return this.afterRelease(p, a, orderId, notice);
   }
 
   @Get('results/:id/history')
@@ -288,49 +307,44 @@ export class ResultsController {
   @RequirePermission('orders.read')
   async report(@CurrentStaff() p: StaffPrincipal, @CurrentAccess() a: Access, @Param('id', ParseUUIDPipe) id: string) {
     return this.db.read(p.tenantId, async (db) => {
-      const o = await db.order.findUnique({
-        where: { id },
-        select: {
-          id: true, orderNo: true, createdAt: true, branchId: true, status: true,
-          branch: { select: { nameAr: true, nameEn: true, addressAr: true, phone: true } },
-          patient: { select: { patientNo: true, fullNameAr: true, fullNameEn: true, sex: true, birthDate: true } },
-        },
-      });
+      const o = await db.order.findUnique({ where: { id }, select: { branchId: true } });
       if (!o || !can(a, 'orders.read', o.branchId) || !(can(a, 'reports.read', o.branchId) || can(a, 'reports.manage', o.branchId))) throw AppError.notFound();
-      const report = await db.report.findFirst({
-        where: { orderId: id, status: { not: 'REVOKED' } },
-        orderBy: { version: 'desc' },
-        select: { id: true, version: true, status: true, verificationCode: true, releasedAt: true, amendmentReason: true, releasedBy: person },
-      });
-      if (!report) throw AppError.notFound('REPORT_NONE', 'لسه مفيش نتايج اتصدرت للطلب ده.');
-      const lab = await db.tenant.findFirstOrThrow({ select: { nameAr: true, nameEn: true } });
-      const results = await db.result.findMany({ where: { orderId: id, status: { in: ['RELEASED', 'AMENDED'] } }, select: resultSelect });
-      const collected = results.map((r) => r.specimen?.collectedAt).filter((d): d is Date => !!d).sort((x, y) => x.getTime() - y.getTime())[0] ?? null;
-      const approvers = await db.resultApproval.findMany({
-        where: { resultId: { in: results.map((r) => r.id) }, stage: 'AUTHORIZED_APPROVAL', decision: 'APPROVED' },
-        distinct: ['actorId'],
-        select: { actor: person },
-      });
-      await this.audit.record(p.tenantId, { actorType: 'STAFF', actorId: p.userId, action: 'report.view', entityType: 'Report', entityId: report.id });
-      return {
-        lab, branch: o.branch,
-        order: { id: o.id, orderNo: o.orderNo, createdAt: o.createdAt, collectedAt: collected, complete: o.status === 'RELEASED' },
-        patient: { ...o.patient, birthDate: o.patient.birthDate?.toISOString().slice(0, 10) ?? null },
-        report,
-        approvedBy: approvers.map((x) => x.actor.fullNameAr),
-        results: sortResults(results).map((r) => this.out(r)),
-      };
+      const r = await loadReport(db, id);
+      if (!r) throw AppError.notFound('REPORT_NONE', 'لسه مفيش نتايج اتصدرت للطلب ده.');
+      await this.audit.record(p.tenantId, { actorType: 'STAFF', actorId: p.userId, action: 'report.view', entityType: 'Report', entityId: r.report.id });
+      const { branchId: _, ...out } = r;
+      return out;
     });
   }
 
   // --- helpers ---
+
+  private async patientNotices(db: TenantClient, orderId: string) {
+    const rows = await db.notification.findMany({
+      where: { recipientType: 'PATIENT', payload: { path: ['orderId'], equals: orderId } },
+      orderBy: { createdAt: 'desc' },
+      take: 10,
+      select: { id: true, channel: true, templateKey: true, status: true, recipientAddress: true, createdAt: true, sentAt: true, payload: true },
+    });
+    return rows.map(({ payload, recipientAddress, ...n }) => ({
+      ...n,
+      to: recipientAddress?.includes('***') ? recipientAddress : recipientAddress ? maskEmail(recipientAddress) : null,
+      reportVersion: (payload as { reportVersion?: number } | null)?.reportVersion ?? null,
+    }));
+  }
+
+  /** After the commit: email the patient (if asked and possible), then answer with the sheet and what happened. */
+  private async afterRelease(p: StaffPrincipal, a: Access, orderId: string, notice: PreparedNotice | null | undefined) {
+    const outcome: NoticeOutcome | null = notice === undefined ? null : notice === null ? 'NO_EMAIL' : await this.notices.deliver(p.tenantId, notice);
+    return this.db.read(p.tenantId, (db) => this.orderSheet(db, orderId, a, { notice: outcome }));
+  }
 
   private async issueReport(db: TenantClient, p: StaffPrincipal, orderId: string, amendmentReason: string | null) {
     const last = await db.report.findFirst({ where: { orderId }, orderBy: { version: 'desc' }, select: { id: true, version: true } });
     return db.report.create({
       data: {
         tenantId: p.tenantId, orderId, version: (last?.version ?? 0) + 1, status: amendmentReason ? 'AMENDED' : 'FINAL',
-        verificationCode: randomBytes(8).toString('base64url').toUpperCase().replace(/[^A-Z0-9]/g, 'X').slice(0, 10),
+        verificationCode: newVerificationCode(),
         supersedesId: last?.id ?? null, amendmentReason, generatedAt: new Date(), releasedAt: new Date(), releasedById: p.userId,
       },
       select: { id: true, version: true },
@@ -377,33 +391,17 @@ export class ResultsController {
     return r;
   }
 
-  private out(r: ResultRow) {
-    const { test, resultApprovals, valueNumeric, refLow, refHigh, option, ...rest } = r;
-    const last = resultApprovals[0];
-    return {
-      ...rest,
-      value: valueNumeric !== null ? dec(valueNumeric, test.decimals) : (option?.valueAr ?? r.valueText),
-      valueNumeric: dec(valueNumeric, test.decimals),
-      option,
-      refLow: dec(refLow),
-      refHigh: dec(refHigh),
-      test: { ...test, category: test.category ? { id: test.category.id, nameAr: test.category.nameAr, nameEn: test.category.nameEn } : null },
-      /** sent back at review or approval for this very version: the technician should look again */
-      returned: last && last.decision === 'RETURNED' && last.version === r.currentVersion && r.status === 'ENTERED' ? { by: last.actor.fullNameAr, comment: last.comment, at: last.at, stage: last.stage } : null,
-      lastDecision: last ?? null,
-    };
-  }
-
-  private async orderSheet(db: TenantClient, id: string, a: Access) {
+  private async orderSheet(db: TenantClient, id: string, a: Access, extra: { notice?: NoticeOutcome | null } = {}) {
     const o = await db.order.findUnique({
       where: { id },
       select: {
         id: true, orderNo: true, status: true, priority: true, createdAt: true, clinicalNotes: true, branchId: true,
         branch: { select: { id: true, nameAr: true } },
-        patient: { select: { id: true, patientNo: true, fullNameAr: true, fullNameEn: true, sex: true, birthDate: true } },
+        patient: { select: { id: true, patientNo: true, fullNameAr: true, fullNameEn: true, sex: true, birthDate: true, email: true } },
       },
     });
     if (!o || !(await canSeeOrder(db, a, 'results.read', o))) throw AppError.notFound();
+    const notifications = await this.patientNotices(db, id);
     const rows = await db.result.findMany({ where: { orderId: id, status: { not: 'CANCELLED' } }, select: resultSelect });
     const reports = await db.report.findMany({ where: { orderId: id }, orderBy: { version: 'desc' }, select: { id: true, version: true, status: true, releasedAt: true, amendmentReason: true } });
     const inv = await db.invoice.findFirst({ where: { orderId: id, voidedAt: null }, select: { balanceDue: true } });
@@ -414,23 +412,15 @@ export class ResultsController {
       preview.set(r.id, rangeText(pickRange(await approvedRanges(db, r.test.id), who.sex, who.ageDays)));
     }
     const { patient, ...order } = o;
+    const { email, ...who } = patient;
     return {
-      order: { ...order, patient: { ...patient, birthDate: patient.birthDate?.toISOString().slice(0, 10) ?? null }, balanceDue: inv ? money(inv.balanceDue.toString()) : '0.00' },
+      order: { ...order, patient: { ...who, birthDate: patient.birthDate?.toISOString().slice(0, 10) ?? null, email: email ? maskEmail(email) : null }, balanceDue: inv ? money(inv.balanceDue.toString()) : '0.00' },
       reports,
-      results: sortResults(rows).map((r) => ({ ...this.out(r), refText: r.refText ?? preview.get(r.id) ?? null })),
+      notifications,
+      ...extra,
+      results: sortResults(rows).map((r) => ({ ...resultOut(r), refText: r.refText ?? preview.get(r.id) ?? null })),
     };
   }
 }
 
-type ResultRow = ResultGetPayload<{ select: typeof resultSelect }>;
 type Locked = { id: string; orderId: string; specimen: { id: string } | null; test: { id: string; resultType: string; decimals: number; defaultUnit: string | null; testOptions: { id: string; isAbnormal: boolean }[] } };
-
-/** Report order: by category (the lab's sort order), then test name. */
-function sortResults<T extends { test: { nameEn: string; category: { sortOrder: number; nameEn: string } | null } }>(rows: T[]): T[] {
-  return [...rows].sort(
-    (x, y) =>
-      (x.test.category?.sortOrder ?? 1e9) - (y.test.category?.sortOrder ?? 1e9) ||
-      (x.test.category?.nameEn ?? '').localeCompare(y.test.category?.nameEn ?? '') ||
-      x.test.nameEn.localeCompare(y.test.nameEn),
-  );
-}
