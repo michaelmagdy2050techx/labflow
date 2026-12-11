@@ -16,6 +16,8 @@ const nav: { href: string; label: string; permission?: string; whileSuspended?: 
   { href: "/", label: "الرئيسية", whileSuspended: true },
   { href: "/patients", label: "المرضى", permission: "patients.read" },
   { href: "/orders", label: "الطلبات", permission: "orders.read" },
+  { href: "/specimens", label: "العينات", permission: "specimens.read" },
+  { href: "/worklist", label: "شغل المعمل", permission: "results.read" },
   { href: "/cash", label: "الخزنة", permission: "finance.cash" },
   { href: "/refunds", label: "الاسترداد", permission: "finance.refunds.request" },
   { href: "/catalog", label: "التحاليل والأسعار", permission: "catalog.read" },

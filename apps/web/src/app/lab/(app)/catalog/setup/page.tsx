@@ -7,6 +7,7 @@ import { Button, Field, Input, Notice, Panel, Select } from "@/components/ui";
 import { errorText, labApi, useLab, useLabMutation } from "../../../context";
 import { can, capColorLabel, type CapColor, type Category, type Container, type Lookup, Tag } from "../../../model";
 import { ContainerName, useCategories, useContainers, useSpecimens } from "../hooks";
+import { RejectionReasonsPanel } from "./reasons";
 
 type Kind = "categories" | "specimen-types" | "container-types";
 type Item = Lookup & Partial<Category> & Partial<Container>;
@@ -30,6 +31,7 @@ export default function Setup() {
         <LookupPanel kind="categories" q={categories} />
         <LookupPanel kind="specimen-types" q={specimens} />
         <LookupPanel kind="container-types" q={containers} />
+        <RejectionReasonsPanel />
       </div>
     </div>
   );

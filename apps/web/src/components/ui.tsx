@@ -1,4 +1,4 @@
-import { cloneElement, isValidElement, useId, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactElement, type ReactNode, type SelectHTMLAttributes, type TextareaHTMLAttributes } from "react";
+import { cloneElement, isValidElement, useId, type ButtonHTMLAttributes, type Ref, type InputHTMLAttributes, type ReactElement, type ReactNode, type SelectHTMLAttributes, type TextareaHTMLAttributes } from "react";
 
 /** Small, unstyled-by-default building blocks shared by every LabFlow surface. */
 
@@ -47,7 +47,7 @@ export function Field({ label, hint, error, children }: { label: string; hint?: 
   );
 }
 
-export function Input({ invalid, ltr, className = "", ...rest }: InputHTMLAttributes<HTMLInputElement> & { invalid?: boolean; ltr?: boolean }) {
+export function Input({ invalid, ltr, className = "", ...rest }: InputHTMLAttributes<HTMLInputElement> & { invalid?: boolean; ltr?: boolean; ref?: Ref<HTMLInputElement> }) {
   return <input {...rest} dir={ltr ? "ltr" : rest.dir} aria-invalid={invalid || undefined} className={`${inputCls} ${ltr ? "text-left" : ""} ${className}`} />;
 }
 

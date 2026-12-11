@@ -483,3 +483,172 @@ export interface RefundRow {
 }
 /** Today in the lab's time zone, as YYYY-MM-DD. */
 export const labToday = (timeZone: string) => new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+
+// --- specimens and results ---
+
+export type SpecimenStatus = "PENDING_COLLECTION" | "COLLECTED" | "IN_TRANSIT" | "RECEIVED" | "REJECTED" | "IN_PROCESS" | "STORED" | "SENT_OUT" | "DISPOSED";
+export const specimenStatusLabel: Record<SpecimenStatus, string> = {
+  PENDING_COLLECTION: "مستنية السحب",
+  COLLECTED: "اتسحبت",
+  IN_TRANSIT: "في الطريق للمعمل",
+  RECEIVED: "وصلت المعمل",
+  REJECTED: "مرفوضة",
+  IN_PROCESS: "بتتشغل",
+  STORED: "متخزنة",
+  SENT_OUT: "اتبعتت لمعمل تاني",
+  DISPOSED: "اتخلص منها",
+};
+export const specimenTone: Record<SpecimenStatus, "quiet" | "ok" | "warn" | "crit" | "info"> = {
+  PENDING_COLLECTION: "warn",
+  COLLECTED: "info",
+  IN_TRANSIT: "info",
+  RECEIVED: "ok",
+  REJECTED: "crit",
+  IN_PROCESS: "ok",
+  STORED: "quiet",
+  SENT_OUT: "quiet",
+  DISPOSED: "quiet",
+};
+export const specimenEventLabel: Record<string, string> = {
+  LABEL_PRINTED: "اتجهز الملصق",
+  COLLECTED: "اتسحبت",
+  RECEIVED: "اتسلمت في المعمل",
+  REJECTED: "اترفضت",
+  RECOLLECTION_REQUESTED: "اتطلبت إعادة سحب",
+};
+
+type Who = { id: string; fullNameAr: string } | null;
+export interface Specimen {
+  id: string;
+  barcode: string;
+  status: SpecimenStatus;
+  orderId: string;
+  createdAt: string;
+  collectedAt: string | null;
+  receivedAt: string | null;
+  rejectedAt: string | null;
+  rejectionNote: string | null;
+  recollectionOfId: string | null;
+  specimenType: { id: string; code: string; nameAr: string; nameEn: string };
+  containerType: { id: string; code: string; nameAr: string; capColor: CapColor | null } | null;
+  collectedBy: Who;
+  receivedBy: Who;
+  rejectedBy: Who;
+  collectedAtBranch: { id: string; nameAr: string } | null;
+  receivedAtBranch: { id: string; nameAr: string } | null;
+  rejectionReason: { id: string; nameAr: string; requiresRecollection: boolean } | null;
+  tests: { itemId: string; code: string | null; nameAr: string; nameEn: string }[];
+}
+export interface OrderSpecimens {
+  order: {
+    id: string;
+    orderNo: string;
+    status: OrderStatus;
+    priority: Priority;
+    branchId: string;
+    createdAt: string;
+    clinicalNotes: string | null;
+    branch: { id: string; nameAr: string };
+    patient: { id: string; patientNo: string; fullNameAr: string; fullNameEn: string | null; sex: Sex | null; birthDate: string | null };
+  };
+  ungrouped: { itemId: string; nameAr: string }[];
+  specimens: (Specimen & { events: { id: string; type: string; toStatus: SpecimenStatus | null; at: string; note: string | null; actor: string | null }[] })[];
+}
+export interface SpecimenRow extends Specimen {
+  order: { id: string; orderNo: string; priority: Priority; branch?: { id: string; nameAr: string } };
+  patient: { id: string; patientNo: string; fullNameAr: string };
+}
+export interface RejectionReason {
+  id: string;
+  code: string;
+  nameAr: string;
+  nameEn: string;
+  requiresRecollection: boolean;
+  isActive: boolean;
+}
+
+export type ResultStatus = "PENDING" | "ENTERED" | "TECHNICALLY_REVIEWED" | "APPROVED" | "RELEASED" | "AMENDED" | "CANCELLED";
+export const resultStatusLabel: Record<ResultStatus, string> = {
+  PENDING: "مستنية الإدخال",
+  ENTERED: "اتدخلت",
+  TECHNICALLY_REVIEWED: "اتراجعت فنياً",
+  APPROVED: "اتعتمدت",
+  RELEASED: "اتصدرت",
+  AMENDED: "اتعدلت بعد الإصدار",
+  CANCELLED: "ملغية",
+};
+export const resultTone: Record<ResultStatus, "quiet" | "ok" | "warn" | "crit" | "info"> = {
+  PENDING: "quiet",
+  ENTERED: "info",
+  TECHNICALLY_REVIEWED: "info",
+  APPROVED: "ok",
+  RELEASED: "ok",
+  AMENDED: "warn",
+  CANCELLED: "quiet",
+};
+export type ResultFlag = "NORMAL" | "LOW" | "HIGH" | "CRITICAL_LOW" | "CRITICAL_HIGH" | "ABNORMAL";
+export const flagLabel: Record<ResultFlag, string> = {
+  NORMAL: "طبيعي",
+  LOW: "منخفض",
+  HIGH: "مرتفع",
+  CRITICAL_LOW: "منخفض جداً (حرج)",
+  CRITICAL_HIGH: "مرتفع جداً (حرج)",
+  ABNORMAL: "غير طبيعي",
+};
+export interface LabResult {
+  id: string;
+  orderId: string;
+  status: ResultStatus;
+  value: string | null;
+  valueNumeric: string | null;
+  valueText: string | null;
+  optionId: string | null;
+  option: { id: string; valueAr: string; valueEn: string } | null;
+  unit: string | null;
+  refLow: string | null;
+  refHigh: string | null;
+  refText: string | null;
+  flag: ResultFlag | null;
+  isCritical: boolean;
+  criticalNotifiedAt: string | null;
+  criticalNotifiedTo: string | null;
+  criticalNotifiedBy: Who;
+  comment: string | null;
+  currentVersion: number;
+  enteredAt: string | null;
+  releasedAt: string | null;
+  source: string;
+  enteredBy: Who;
+  specimen: { id: string; barcode: string; status: SpecimenStatus; receivedAtBranchId: string | null; collectedAt: string | null } | null;
+  test: {
+    id: string;
+    code: string;
+    nameAr: string;
+    nameEn: string;
+    resultType: ResultType;
+    decimals: number;
+    defaultUnit: string | null;
+    calculationFormula: string | null;
+    category: { id: string; nameAr: string; nameEn: string } | null;
+    testOptions: { id: string; valueAr: string; valueEn: string; isAbnormal: boolean }[];
+  };
+  returned: { by: string; comment: string | null; at: string; stage: string } | null;
+  lastDecision: { stage: string; decision: string; comment: string | null; version: number; at: string; actor: { id: string; fullNameAr: string } } | null;
+}
+export interface ResultSheet {
+  order: OrderSpecimens["order"] & { balanceDue: string };
+  reports: { id: string; version: number; status: "DRAFT" | "FINAL" | "AMENDED" | "REVOKED"; releasedAt: string | null; amendmentReason: string | null }[];
+  results: LabResult[];
+}
+export interface WorkRow {
+  id: string;
+  orderNo: string;
+  priority: Priority;
+  createdAt: string;
+  status: OrderStatus;
+  branch: { id: string; nameAr: string };
+  patient: { id: string; patientNo: string; fullNameAr: string };
+  counts: Record<"PENDING" | "ENTERED" | "TECHNICALLY_REVIEWED" | "APPROVED" | "RELEASED", number>;
+  atStage: number;
+  critical: number;
+}

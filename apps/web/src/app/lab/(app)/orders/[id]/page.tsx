@@ -10,6 +10,7 @@ import { Button, Field, Input, Notice, Panel, Select, Textarea } from "@/compone
 import { ApiError } from "@/lib/api";
 import { errorText, labApi, useLab, useLabMutation } from "../../../context";
 import { AMOUNT, piastres } from "../../catalog/hooks";
+import { OrderSpecimensPanel } from "../../specimens/order-panel";
 import {
   ageText,
   can,
@@ -83,6 +84,16 @@ function Order() {
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
+          {can(c.access, "results.read") && o.status !== "REGISTERED" && o.status !== "CANCELLED" && (
+            <Link href={`/results/${o.id}`} className="inline-flex items-center rounded-md border border-line bg-paper px-3.5 py-2 text-sm font-medium hover:bg-bench">
+              النتايج
+            </Link>
+          )}
+          {(o.status === "RELEASED" || o.status === "PARTIALLY_RELEASED") && (can(c.access, "reports.read", b) || can(c.access, "reports.manage", b)) && (
+            <a href={`/report/${o.id}`} target="_blank" rel="noopener" className="inline-flex items-center rounded-md border border-line bg-paper px-3.5 py-2 text-sm font-medium hover:bg-bench">
+              اطبع التقرير
+            </a>
+          )}
           {inv && (
             <a href={`/receipt/${o.id}`} target="_blank" rel="noopener" className="inline-flex items-center rounded-md border border-line bg-paper px-3.5 py-2 text-sm font-medium hover:bg-bench">
               اطبع الإيصال
@@ -160,6 +171,8 @@ function Order() {
               </table>
             </div>
           </Panel>
+
+          {can(c.access, "specimens.read") && <OrderSpecimensPanel orderId={o.id} branchId={b} cancelled={o.status === "CANCELLED"} />}
 
           {inv && inv.payments.length > 0 && (
             <Panel title="المدفوعات">
