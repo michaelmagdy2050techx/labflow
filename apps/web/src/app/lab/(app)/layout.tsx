@@ -12,7 +12,8 @@ import { can, daysLeft, fmtDate, type LabContext } from "../model";
 const INACTIVE = new Set(["SUSPENDED", "CANCELLED", "PENDING_DELETION"]);
 
 /** Only pages that exist. Each shows when the user holds its permission somewhere; the API re-checks. */
-const nav: { href: string; label: string; permission?: string; whileSuspended?: boolean }[] = [
+/** `permission`: any of them; `module`: only when the lab's plan includes it. */
+const nav: { href: string; label: string; permission?: string | string[]; module?: string; whileSuspended?: boolean }[] = [
   { href: "/", label: "الرئيسية", whileSuspended: true },
   { href: "/patients", label: "المرضى", permission: "patients.read" },
   { href: "/orders", label: "الطلبات", permission: "orders.read" },
@@ -21,7 +22,9 @@ const nav: { href: string; label: string; permission?: string; whileSuspended?: 
   { href: "/cash", label: "الخزنة", permission: "finance.cash" },
   { href: "/refunds", label: "الاسترداد", permission: "finance.refunds.request" },
   { href: "/expenses", label: "المصروفات", permission: "finance.expenses.submit" },
-  { href: "/suppliers", label: "الموردين", permission: "finance.suppliers" },
+  { href: "/suppliers", label: "الموردين", permission: ["finance.suppliers", "inventory.suppliers"] },
+  { href: "/inventory", label: "المخزون", permission: "inventory.view", module: "module.inventory" },
+  { href: "/purchase-orders", label: "أوامر الشراء", permission: ["inventory.purchase", "inventory.purchase.approve"], module: "module.inventory" },
   { href: "/finance", label: "التقارير المالية", permission: "finance.view" },
   { href: "/catalog", label: "التحاليل والأسعار", permission: "catalog.read" },
   { href: "/branches", label: "الفروع", permission: "branches.read" },
@@ -61,7 +64,8 @@ export default function LabShell({ children }: { children: ReactNode }) {
 
   const c = ctx.data;
   const suspended = INACTIVE.has(c.lab.status);
-  const items = nav.filter((n) => (!n.permission || can(c.access, n.permission)) && (!suspended || n.whileSuspended));
+  const allowed = (p: string | string[] | undefined) => !p || [p].flat().some((k) => can(c.access, k));
+  const items = nav.filter((n) => allowed(n.permission) && (!n.module || c.modules.includes(n.module)) && (!suspended || n.whileSuspended));
   const active = (href: string) => (href === "/" ? path === "/" : path === href || path.startsWith(`${href}/`));
 
   const logout = async () => {

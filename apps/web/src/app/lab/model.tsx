@@ -32,6 +32,8 @@ export interface LabContext {
   } | null;
   access: Access;
   branches: BranchRef[];
+  /** Optional plan modules the lab has, e.g. "module.inventory". */
+  modules: string[];
   setup: { activeBranches: number; activeStaff: number; staffWithoutPassword: number };
 }
 
@@ -797,6 +799,7 @@ export interface Expense {
   approvedBy: { id: string; fullNameAr: string } | null;
   paidBy: { id: string; fullNameAr: string } | null;
   receipt: { mime: string; fileName: string; sizeBytes: number } | null;
+  purchaseOrder: { id: string; poNo: string } | null;
 }
 export interface ExpensePage {
   items: Expense[];
@@ -820,4 +823,167 @@ export interface Supplier {
 }
 export interface SupplierStatement extends Supplier {
   expenses: Expense[];
+}
+
+// ---------------------------------------------------------------- inventory
+
+export type InventoryCategory = "REAGENT" | "COLLECTION_TUBE" | "MEDICAL_SUPPLY" | "PPE" | "CONSUMABLE" | "CONTROL_MATERIAL" | "OTHER";
+export const inventoryCategoryLabel: Record<InventoryCategory, string> = {
+  REAGENT: "كواشف",
+  COLLECTION_TUBE: "أنابيب سحب",
+  MEDICAL_SUPPLY: "مستلزمات طبية",
+  PPE: "أدوات وقاية",
+  CONSUMABLE: "مستهلكات",
+  CONTROL_MATERIAL: "مواد كنترول",
+  OTHER: "تاني",
+};
+
+export interface InventoryItem {
+  id: string;
+  sku: string;
+  nameAr: string;
+  nameEn: string;
+  category: InventoryCategory;
+  unit: string;
+  minStockLevel: string;
+  reorderQuantity: string | null;
+  trackBatches: boolean;
+  isActive: boolean;
+}
+
+export interface StockRow {
+  item: InventoryItem;
+  usable: string;
+  expired: string;
+  expiringSoon: string;
+  nearestExpiry: string | null;
+  batches: number;
+  low: boolean;
+}
+export interface StockPage {
+  today: string;
+  days: number;
+  counts: { all: number; low: number; expiring: number; expired: number };
+  items: StockRow[];
+}
+
+export interface StockBatch {
+  id: string;
+  batchNo: string | null;
+  expiresAt: string | null;
+  expired: boolean;
+  quantity: string;
+  unitCost: string | null;
+  receivedAt: string;
+  supplier: { id: string; name: string } | null;
+  branchId: string;
+}
+
+export type MovementType = "RECEIPT" | "ISSUE" | "TRANSFER_OUT" | "TRANSFER_IN" | "ADJUSTMENT_PLUS" | "ADJUSTMENT_MINUS" | "WASTE" | "EXPIRED" | "RETURN_TO_SUPPLIER";
+export const movementLabel: Record<MovementType, string> = {
+  RECEIPT: "استلام",
+  ISSUE: "صرف للاستخدام",
+  TRANSFER_OUT: "تحويل لفرع تاني",
+  TRANSFER_IN: "تحويل من فرع تاني",
+  ADJUSTMENT_PLUS: "تسوية جرد (زيادة)",
+  ADJUSTMENT_MINUS: "تسوية جرد (نقص)",
+  WASTE: "هالك",
+  EXPIRED: "منتهي الصلاحية",
+  RETURN_TO_SUPPLIER: "مرتجع للمورد",
+};
+export const movementIn = (t: MovementType) => t === "RECEIPT" || t === "TRANSFER_IN" || t === "ADJUSTMENT_PLUS";
+
+export interface StockMovement {
+  id: string;
+  type: MovementType;
+  quantity: string;
+  unitCost: string | null;
+  refType: string | null;
+  refId: string | null;
+  reason: string | null;
+  at: string;
+  item: { id: string; sku: string; nameAr: string; unit: string };
+  batch: { batchNo: string | null; expiresAt: string | null } | null;
+  actor: { id: string; fullNameAr: string };
+}
+
+export interface ItemDetail {
+  item: InventoryItem;
+  today: string;
+  usable: string;
+  low: boolean;
+  batches: StockBatch[];
+  movements: StockMovement[];
+}
+
+export interface InventoryAlerts {
+  today: string;
+  days: number;
+  total: number;
+  branches: {
+    branch: { id: string; nameAr: string };
+    low: { item: InventoryItem; usable: string }[];
+    expiring: (StockBatch & { item: { id: string; sku: string; nameAr: string; unit: string } })[];
+  }[];
+}
+
+export type PoStatus = "DRAFT" | "SUBMITTED" | "APPROVED" | "PARTIALLY_RECEIVED" | "RECEIVED" | "CANCELLED";
+export const poStatusLabel: Record<PoStatus, string> = {
+  DRAFT: "مسودة",
+  SUBMITTED: "مستني اعتماد",
+  APPROVED: "معتمد ومستني الاستلام",
+  PARTIALLY_RECEIVED: "اتستلم جزء",
+  RECEIVED: "اتستلم",
+  CANCELLED: "ملغي",
+};
+export const poTone: Record<PoStatus, "quiet" | "ok" | "warn" | "crit" | "info"> = {
+  DRAFT: "quiet",
+  SUBMITTED: "warn",
+  APPROVED: "info",
+  PARTIALLY_RECEIVED: "info",
+  RECEIVED: "ok",
+  CANCELLED: "crit",
+};
+
+export interface PoLine {
+  id: string;
+  item: { id: string; sku: string; nameAr: string; unit: string; trackBatches: boolean };
+  quantityOrdered: string;
+  quantityReceived: string;
+  remaining: string;
+  unitCost: string;
+  lineTotal: string;
+  receivedValue: string;
+}
+
+export interface PurchaseOrder {
+  id: string;
+  poNo: string;
+  status: PoStatus;
+  currency: string;
+  total: string;
+  receivedValue: string;
+  expectedAt: string | null;
+  notes: string | null;
+  createdAt: string;
+  submittedAt: string | null;
+  approvedAt: string | null;
+  cancelledAt: string | null;
+  cancelReason: string | null;
+  receivedAt: string | null;
+  supplier: { id: string; name: string; phone: string | null };
+  branch: { id: string; nameAr: string };
+  branchId: string;
+  createdBy: { id: string; fullNameAr: string };
+  approvedBy: { id: string; fullNameAr: string } | null;
+  cancelledBy: { id: string; fullNameAr: string } | null;
+  expense: { id: string; expenseNo: string; status: ExpenseStatus } | null;
+  lines: PoLine[];
+}
+export interface PoPage {
+  items: PurchaseOrder[];
+  page: number;
+  pageSize: number;
+  total: number;
+  counts: Partial<Record<PoStatus, number>>;
 }

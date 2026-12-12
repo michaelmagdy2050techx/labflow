@@ -260,6 +260,11 @@ function Row({
     <tr className="border-b border-line-2 align-top last:border-0" data-testid={`expense-${e.expenseNo}`}>
       <td className="px-4 py-3">
         <p className="font-medium">{e.description}</p>
+        {e.purchaseOrder && (
+          <Link href={`/purchase-orders/${e.purchaseOrder.id}`} className="text-xs text-cobalt hover:underline">
+            شوف أمر الشراء
+          </Link>
+        )}
         <p className="text-xs text-ink-3">
           <bdi dir="ltr">{e.expenseNo}</bdi> ، {fmtDate(e.incurredOn)} ، {e.branch.nameAr}
         </p>

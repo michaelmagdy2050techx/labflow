@@ -45,6 +45,9 @@ describe('inventory: stock, batches, expiry and purchase orders', () => {
     expect(r.status).toBe(403);
     expect(r.body.error.code).toBe('FEATURE_NOT_IN_PLAN');
     expect((await bare.owner.get('/api/v1/purchase-orders')).body.error.code).toBe('FEATURE_NOT_IN_PLAN');
+    // the dashboard is told, so it can hide the screens
+    expect((await bare.owner.get('/api/v1/me/context')).body.modules).not.toContain('module.inventory');
+    expect((await s.owner.get('/api/v1/me/context')).body.modules).toContain('module.inventory');
   });
 
   it('keeps a catalogue of items', async () => {

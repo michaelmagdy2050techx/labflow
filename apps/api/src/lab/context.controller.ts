@@ -3,12 +3,13 @@ import { ApiTags } from '@nestjs/swagger';
 import type { StaffPrincipal } from '../auth/auth.types.js';
 import { CurrentStaff } from '../auth/guards.js';
 import { TenantDb } from '../database/tenant-db.service.js';
+import { EntitlementService } from '../entitlements/entitlements.service.js';
 import { RbacService } from '../rbac/rbac.service.js';
 import { AllowInactiveTenant, TenantRoute } from '../tenancy/surface.js';
 
 /**
  * Everything the lab dashboard needs to draw itself for the signed-in staff member: who they are, the lab
- * and its subscription state, what they may do and in which branches. Works while the lab is suspended so
+ * and its subscription state and plan modules, what they may do and in which branches. Works while the lab is suspended so
  * the dashboard can say why and point to payment.
  */
 @ApiTags('staff')
@@ -19,12 +20,18 @@ export class ContextController {
   constructor(
     private readonly db: TenantDb,
     private readonly rbac: RbacService,
+    private readonly entitlements: EntitlementService,
   ) {}
 
   @Get('context')
   async context(@CurrentStaff() p: StaffPrincipal) {
     const access = await this.rbac.forUser(p.tenantId, p.userId);
     const labWide = access.owner || access.global.length > 0;
+    const plan = await this.entitlements.forTenant(p.tenantId);
+    // optional modules the plan includes, so the dashboard hides what the lab has not bought (the API re-checks)
+    const modules = Object.entries(plan.features)
+      .filter(([k, v]) => k.startsWith('module.') && v.enabled)
+      .map(([k]) => k);
     return this.db.read(p.tenantId, async (db) => {
       const [user, lab, subscription, branches, counts] = await Promise.all([
         db.user.findUniqueOrThrow({
@@ -49,6 +56,7 @@ export class ContextController {
         subscription,
         access: { owner: access.owner, global: access.global, byBranch: access.byBranch, requiresMfa: access.requiresMfa },
         branches,
+        modules,
         setup: { activeBranches: counts[0], activeStaff: counts[1], staffWithoutPassword: counts[2] },
       };
     });
