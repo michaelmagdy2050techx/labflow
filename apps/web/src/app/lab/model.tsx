@@ -402,6 +402,16 @@ export interface Payment {
   refunds: Refund[];
   refundable: string;
 }
+/** What was taken off an order: a ready-made discount (its name and code at the time) or a manual one (with the staff's reason). */
+export interface OrderDiscount {
+  kind: "RULE" | "MANUAL";
+  discountId: string | null;
+  name: string | null;
+  code: string | null;
+  /** manual only; orders from before reasons were kept have none */
+  reason: string | null;
+}
+
 export interface OrderDetail {
   id: string;
   orderNo: string;
@@ -419,6 +429,7 @@ export interface OrderDetail {
   referringDoctor: { id: string; doctorNo: string; fullNameAr: string; specialty: string | null } | null;
   subtotal: string;
   discountTotal: string;
+  discount: OrderDiscount | null;
   total: string;
   items: {
     id: string;
@@ -1260,4 +1271,95 @@ export interface ContractDetail extends ContractRow {
 export interface DoctorPaymentList {
   items: DoctorPayment[];
   totals: Record<ExpenseStatus, { count: number; amount: string }>;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Ready-made discounts and codes
+
+export type DiscountType = "PERCENT" | "FIXED";
+export type DiscountState = "ACTIVE" | "SCHEDULED" | "EXPIRED" | "USED_UP" | "OFF";
+export interface DiscountTerms {
+  type: DiscountType;
+  value: string;
+  maxAmount: string | null;
+  minSubtotal: string | null;
+  oncePerPatient: boolean;
+  targets: { testId: string | null; packageId: string | null; code: string; nameAr: string }[];
+}
+export interface DiscountRule extends DiscountTerms {
+  id: string;
+  code: string | null;
+  nameAr: string;
+  nameEn: string | null;
+  maxUses: number | null;
+  validFrom: string | null;
+  validTo: string | null;
+  requiresPermission: boolean;
+  isActive: boolean;
+  createdAt: string;
+  updatedAt: string;
+  /** live orders that took it (a cancelled order gives its use back) */
+  uses: number;
+  given: string;
+  /** an order used it, so its terms can no longer change */
+  locked: boolean;
+  state: DiscountState;
+}
+export interface AvailableDiscount extends DiscountTerms {
+  id: string;
+  nameAr: string;
+  requiresPermission: boolean;
+  validTo: string | null;
+  remaining: number | null;
+}
+export interface DiscountLog {
+  from: string;
+  to: string;
+  currency: string;
+  totals: { orders: number; amount: string; rule: { orders: number; amount: string }; manual: { orders: number; amount: string } };
+  byDiscount: { discountId: string; name: string; code: string | null; orders: number; amount: string }[];
+  byStaff: { userId: string | null; name: string | null; orders: number; amount: string; maxPercent: string | null }[];
+  rows: {
+    items: {
+      orderId: string;
+      orderNo: string;
+      createdAt: string;
+      branch: { id: string; code: string; nameAr: string };
+      createdBy: string | null;
+      kind: "RULE" | "MANUAL";
+      discountId: string | null;
+      name: string | null;
+      code: string | null;
+      reason: string | null;
+      items: string;
+      travelFee: string;
+      discount: string;
+      total: string;
+      percent: string;
+    }[];
+    page: number;
+    pageSize: number;
+    total: number;
+  };
+}
+
+export const discountStateLabel: Record<DiscountState, string> = { ACTIVE: "شغال", SCHEDULED: "لسه مبدأش", EXPIRED: "انتهى", USED_UP: "خلصت مراته", OFF: "موقوف" };
+export const discountStateTone: Record<DiscountState, "quiet" | "ok" | "warn" | "crit" | "info"> = { ACTIVE: "ok", SCHEDULED: "info", EXPIRED: "quiet", USED_UP: "warn", OFF: "quiet" };
+
+const plain = (v: string) => v.replace(/\.00$/, "");
+/** "15%" or "50 ج.م" */
+/** "طلب واحد"، "طلبين"، "5 طلبات"، "12 طلب": Arabic counted nouns change with the number. */
+export const orderCount = (n: number) => (n === 1 ? "طلب واحد" : n === 2 ? "طلبين" : n >= 3 && n <= 10 ? `${n} طلبات` : `${n} طلب`);
+export const discountValueText = (d: { type: DiscountType; value: string }, cur: string) => (d.type === "PERCENT" ? `${plain(d.value)}%` : `${plain(d.value)} ${cur}`);
+/** What a discount covers and its limits, in one line: "15% على كل التحاليل، بحد أقصى 25 ج.م، للطلب من 100 ج.م". */
+export function discountTermsText(d: DiscountTerms, cur: string): string {
+  const on = d.targets.length ? `على ${d.targets.map((t) => t.nameAr).join(" و")}` : "على كل التحاليل";
+  return [
+    `${discountValueText(d, cur)} ${on}`,
+    d.maxAmount ? `بحد أقصى ${plain(d.maxAmount)} ${cur}` : null,
+    d.minSubtotal ? `للطلب من ${plain(d.minSubtotal)} ${cur} أو أكتر` : null,
+    d.oncePerPatient ? "مرة واحدة لكل مريض" : null,
+  ]
+    .filter(Boolean)
+    .join("، ");
 }

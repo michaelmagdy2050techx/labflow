@@ -267,6 +267,25 @@ function Order() {
                     − <Money amount={inv.discountTotal} currency={cur} />
                   </Row>
                 )}
+                {o.discount && (
+                  <p className="text-xs text-ink-3" data-testid="order-discount">
+                    {o.discount.kind === "RULE" ? (
+                      <>
+                        خصم جاهز: {o.discount.name}
+                        {o.discount.code && (
+                          <>
+                            {" "}
+                            بالكود <bdi dir="ltr">{o.discount.code}</bdi>
+                          </>
+                        )}
+                      </>
+                    ) : o.discount.reason ? (
+                      `خصم يدوي، السبب: ${o.discount.reason}`
+                    ) : (
+                      "خصم يدوي"
+                    )}
+                  </p>
+                )}
                 <Row label="الإجمالي" strong>
                   <Money amount={inv.total} currency={cur} />
                 </Row>

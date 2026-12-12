@@ -4,52 +4,10 @@ import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { type ReactNode, useMemo, useState } from "react";
 import { Money } from "@/components/lab";
-import { Button, Field, Input, Notice, Panel, Select } from "@/components/ui";
+import { Button, Field, Notice, Panel, Select } from "@/components/ui";
 import { errorText, labApi, useLab } from "../../context";
 import { can, currencyLabel, type FinanceSummary, fmtDate, payMethodLabel, type Receivables } from "../../model";
-
-type Preset = "today" | "yesterday" | "week" | "month" | "lastMonth" | "custom";
-const presets: { key: Preset; label: string }[] = [
-  { key: "today", label: "النهارده" },
-  { key: "yesterday", label: "امبارح" },
-  { key: "week", label: "آخر 7 أيام" },
-  { key: "month", label: "الشهر ده" },
-  { key: "lastMonth", label: "الشهر اللي فات" },
-  { key: "custom", label: "فترة تانية" },
-];
-
-/** YYYY-MM-DD of now in the lab's time zone, shifted by whole days. */
-function labDay(timeZone: string, shift = 0) {
-  return new Intl.DateTimeFormat("en-CA", { timeZone }).format(new Date(Date.now() + shift * 86_400_000));
-}
-function rangeOf(p: Preset, tz: string): { from: string; to: string } {
-  const today = labDay(tz);
-  if (p === "yesterday") return { from: labDay(tz, -1), to: labDay(tz, -1) };
-  if (p === "week") return { from: labDay(tz, -6), to: today };
-  if (p === "month") return { from: `${today.slice(0, 8)}01`, to: today };
-  if (p === "lastMonth") {
-    const [y, m] = today.split("-").map(Number) as [number, number];
-    const first = new Date(Date.UTC(y, m - 2, 1));
-    const last = new Date(Date.UTC(y, m - 1, 0));
-    return { from: first.toISOString().slice(0, 10), to: last.toISOString().slice(0, 10) };
-  }
-  return { from: today, to: today };
-}
-const dayLabel = (d: string) => new Date(`${d}T12:00:00Z`).toLocaleDateString("ar-EG-u-nu-latn", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
-
-/** Builds a CSV the spreadsheet opens in Arabic; cells that look like formulas are neutralised. */
-function downloadCsv(name: string, rows: (string | number | null)[][]) {
-  const cell = (v: string | number | null) => {
-    let s = v === null ? "" : String(v);
-    if (/^[=+\-@\t\r]/.test(s) && !/^-?\d+(\.\d+)?$/.test(s)) s = `'${s}`;
-    return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-  };
-  const blob = new Blob([`﻿${rows.map((r) => r.map(cell).join(",")).join("\r\n")}`], { type: "text/csv;charset=utf-8" });
-  const url = URL.createObjectURL(blob);
-  const a = Object.assign(document.createElement("a"), { href: url, download: name });
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
+import { dayLabel, downloadCsv, PeriodPicker, type Preset, rangeOf } from "./period";
 
 export default function Finance() {
   const c = useLab();
@@ -122,35 +80,7 @@ function Revenue({ branchId }: { branchId: string }) {
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-end gap-2">
-        <div className="flex flex-wrap gap-1" role="group" aria-label="الفترة">
-          {presets.map((p) => (
-            <button
-              key={p.key}
-              type="button"
-              aria-pressed={preset === p.key}
-              onClick={() => setPreset(p.key)}
-              className={`rounded-md border px-3 py-1.5 text-sm ${preset === p.key ? "border-cobalt bg-cobalt text-white" : "border-line bg-paper hover:bg-bench"}`}
-            >
-              {p.label}
-            </button>
-          ))}
-        </div>
-        {preset === "custom" && (
-          <div className="flex items-end gap-2">
-            <div className="w-40">
-              <Field label="من">
-                <Input type="date" ltr value={custom.from} onChange={(e) => setCustom({ ...custom, from: e.target.value })} />
-              </Field>
-            </div>
-            <div className="w-40">
-              <Field label="لحد">
-                <Input type="date" ltr value={custom.to} onChange={(e) => setCustom({ ...custom, to: e.target.value })} invalid={badRange} />
-              </Field>
-            </div>
-          </div>
-        )}
-      </div>
+      <PeriodPicker preset={preset} setPreset={setPreset} custom={custom} setCustom={setCustom} badRange={badRange} />
 
       {badRange ? (
         <Notice tone="warn">اختار تاريخ بداية قبل تاريخ النهاية.</Notice>

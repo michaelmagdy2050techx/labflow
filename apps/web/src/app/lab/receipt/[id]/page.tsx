@@ -92,7 +92,22 @@ export default function Receipt() {
           <dd className="text-end">{amt(inv.subtotal)}</dd>
           {inv.discountTotal !== "0.00" && (
             <>
-              <dt>الخصم</dt>
+              {/* a ready-made discount is named for the patient; a manual one's reason stays with the staff */}
+              <dt>
+                الخصم
+                {o.discount?.kind === "RULE" && (
+                  <span className="text-xs">
+                    {" "}
+                    ({o.discount.name}
+                    {o.discount.code && (
+                      <>
+                        ، <bdi dir="ltr">{o.discount.code}</bdi>
+                      </>
+                    )}
+                    )
+                  </span>
+                )}
+              </dt>
               <dd className="text-end">− {amt(inv.discountTotal)}</dd>
             </>
           )}

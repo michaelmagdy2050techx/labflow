@@ -11,10 +11,25 @@ import { ApiError } from "@/lib/api";
 import { errorText, labApi, useLab, useLabMutation } from "../../../context";
 import { AMOUNT } from "../../catalog/hooks";
 import { DoctorPicker, type Picked as PickedDoctor } from "../../doctors/shared";
-import { type Appointment, can, currencyLabel, newKey, type OrderDetail, type Priority, priorityLabel } from "../../../model";
+import {
+  type Appointment,
+  type AvailableDiscount,
+  can,
+  currencyLabel,
+  discountTermsText,
+  discountValueText,
+  fmtDay,
+  newKey,
+  type OrderDetail,
+  type OrderDiscount,
+  type Priority,
+  priorityLabel,
+} from "../../../model";
 import { type PriceList, type Quote, useBillingSettings } from "../hooks";
 
 type Item = { kind: "TEST" | "PACKAGE"; id: string; nameAr: string; code: string; price: string };
+/** NONE, a ready-made discount from the list, a ready-made discount by its code, or a manual one within the giver's limit */
+type DiscountMode = "NONE" | "RULE" | "CODE" | "MANUAL";
 
 export default function NewOrderPage() {
   return (
@@ -56,13 +71,16 @@ function NewOrder() {
   // who sent the patient: counted for follow-up only, and not part of the price, so it stays out of the quote
   const [doctor, setDoctor] = useState<PickedDoctor | null>(null);
   const seesDoctors = can(c.access, "doctors.read") || can(c.access, "doctors.manage");
-  const [withDiscount, setWithDiscount] = useState(false);
+  const [dMode, setDMode] = useState<DiscountMode>("NONE");
+  const [ruleId, setRuleId] = useState("");
+  const [code, setCode] = useState("");
   const [dType, setDType] = useState<"PERCENT" | "FIXED">("PERCENT");
   const [dValue, setDValue] = useState("");
   const [dReason, setDReason] = useState("");
   const [notice, setNotice] = useState<string | null>(null);
 
-  const discount = withDiscount && AMOUNT.test(dValue.trim()) && Number(dValue) > 0 && dReason.trim().length >= 3 ? { type: dType, value: dValue.trim(), reason: dReason.trim() } : undefined;
+  const discount = dMode === "MANUAL" && AMOUNT.test(dValue.trim()) && Number(dValue) > 0 && dReason.trim().length >= 3 ? { type: dType, value: dValue.trim(), reason: dReason.trim() } : undefined;
+  const discountReady = dMode === "NONE" || (dMode === "MANUAL" ? !!discount : dMode === "RULE" ? !!ruleId : !!code);
   const body = {
     patientId,
     branchId,
@@ -71,6 +89,8 @@ function NewOrder() {
     source,
     clinicalNotes: notes.trim() || null,
     ...(discount ? { discount } : {}),
+    ...(dMode === "RULE" && ruleId ? { discountId: ruleId } : {}),
+    ...(dMode === "CODE" && code ? { discountCode: code } : {}),
     ...(appointmentId ? { appointmentId } : {}),
   };
   const bodyKey = JSON.stringify(body);
@@ -89,6 +109,8 @@ function NewOrder() {
     retry: false,
   });
   const fresh = quote.data && !quote.isFetching && debounced === bodyKey && !quote.isError;
+  // a discount that cannot be applied is explained where it is chosen
+  const discountError = quote.error instanceof ApiError && quote.error.code.startsWith("DISCOUNT_") ? errorText(quote.error) : null;
 
   // One key per distinct order attempt: a double click or a network retry records it once.
   const key = useRef({ body: "", key: "" });
@@ -149,6 +171,7 @@ function NewOrder() {
                     onChange={(e) => {
                       setBranchId(e.target.value);
                       setItems([]);
+                      setRuleId("");
                     }}
                   >
                     {branches.map((b) => (
@@ -224,8 +247,15 @@ function NewOrder() {
 
         <aside className="space-y-4 lg:sticky lg:top-4 lg:self-start">
           <DiscountPanel
-            on={withDiscount}
-            setOn={setWithDiscount}
+            branchId={branchId}
+            mode={dMode}
+            setMode={setDMode}
+            ruleId={ruleId}
+            setRuleId={setRuleId}
+            code={code}
+            setCode={setCode}
+            applied={fresh ? (quote.data?.discount ?? null) : null}
+            error={discountError}
             type={dType}
             setType={setDType}
             value={dValue}
@@ -240,6 +270,8 @@ function NewOrder() {
                 <p className="text-ink-3">اختار المريض الأول.</p>
               ) : items.length === 0 ? (
                 <p className="text-ink-3">لسه مفيش بنود.</p>
+              ) : discountError ? (
+                <p className="text-ink-3">صحّح الخصم أو اختار «من غير خصم» عشان نحسب.</p>
               ) : quote.isError ? (
                 <Notice>{errorText(quote.error)}</Notice>
               ) : !quote.data ? (
@@ -253,8 +285,8 @@ function NewOrder() {
                     </dd>
                   </div>
                   {quote.data.discountTotal !== "0.00" && (
-                    <div className="flex justify-between text-ok">
-                      <dt>الخصم</dt>
+                    <div className="flex justify-between gap-2 text-ok">
+                      <dt>الخصم{quote.data.discount?.kind === "RULE" && <span className="text-xs"> ({quote.data.discount.name})</span>}</dt>
                       <dd>
                         − <Money amount={quote.data.discountTotal} currency={cur} />
                       </dd>
@@ -281,7 +313,7 @@ function NewOrder() {
               <Button
                 tone="primary"
                 className="mt-2 w-full"
-                disabled={!fresh || !patientId || items.length === 0 || (withDiscount && !discount)}
+                disabled={!fresh || !patientId || items.length === 0 || !discountReady}
                 busy={create.isPending}
                 onClick={() => {
                   setNotice(null);
@@ -290,7 +322,11 @@ function NewOrder() {
               >
                 سجّل الطلب وطلّع الفاتورة
               </Button>
-              {withDiscount && !discount && <p className="text-xs text-ink-3">كمّل قيمة الخصم وسببه، أو شيل الخصم.</p>}
+              {!discountReady && (
+                <p className="text-xs text-ink-3">
+                  {dMode === "MANUAL" ? "كمّل قيمة الخصم وسببه" : dMode === "RULE" ? "اختار الخصم" : "اكتب الكود واضغط «طبّق»"}، أو اختار «من غير خصم».
+                </p>
+              )}
             </div>
           </Panel>
         </aside>
@@ -349,8 +385,16 @@ function ItemSearch({ branchId, chosen, onAdd, cur }: { branchId: string; chosen
 }
 
 function DiscountPanel(p: {
-  on: boolean;
-  setOn: (v: boolean) => void;
+  branchId: string;
+  mode: DiscountMode;
+  setMode: (v: DiscountMode) => void;
+  ruleId: string;
+  setRuleId: (v: string) => void;
+  code: string;
+  setCode: (v: string) => void;
+  /** what the latest price check applied */
+  applied: OrderDiscount | null;
+  error: string | null;
   type: "PERCENT" | "FIXED";
   setType: (v: "PERCENT" | "FIXED") => void;
   value: string;
@@ -361,17 +405,96 @@ function DiscountPanel(p: {
 }) {
   const c = useLab();
   const s = useBillingSettings();
-  const unlimited = can(c.access, "catalog.discounts");
+  const avail = useQuery({
+    queryKey: ["discounts", "available", p.branchId],
+    queryFn: () => labApi.get<{ items: AvailableDiscount[] }>(`/v1/catalog/discounts/available?branchId=${p.branchId}`),
+    enabled: !!p.branchId,
+  });
+  const [draft, setDraft] = useState(p.code);
+  const unlimited = can(c.access, "catalog.discounts", p.branchId);
   const limit = s.data?.discountLimitPercent;
-  if (!unlimited && limit === "0") return null;
+  const manualOk = unlimited || (limit !== undefined && limit !== "0");
+  const rules = avail.data?.items ?? [];
+  const picked = rules.find((r) => r.id === p.ruleId);
+  const modes: { key: DiscountMode; label: string }[] = [
+    { key: "NONE", label: "من غير خصم" },
+    ...(rules.length || p.mode === "RULE" ? [{ key: "RULE" as const, label: "خصم جاهز" }] : []),
+    { key: "CODE", label: "كود خصم" },
+    ...(manualOk ? [{ key: "MANUAL" as const, label: "خصم يدوي" }] : []),
+  ];
   return (
-    <Panel title="خصم">
+    <Panel title="الخصم">
       <div className="space-y-3 p-4">
-        <label className="inline-flex items-center gap-2 text-sm">
-          <input type="checkbox" checked={p.on} onChange={(e) => p.setOn(e.target.checked)} className="size-4 accent-cobalt" />
-          فيه خصم على الطلب ده
-        </label>
-        {p.on && (
+        <div role="radiogroup" aria-label="نوع الخصم" className="grid grid-cols-2 gap-1.5">
+          {modes.map((m) => (
+            <label
+              key={m.key}
+              className={`flex cursor-pointer items-center justify-center rounded-md border px-2 py-1.5 text-center text-sm has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-cobalt ${
+                p.mode === m.key ? "border-cobalt bg-cobalt/10 font-medium text-cobalt-ink" : "border-line text-ink-2 hover:bg-bench"
+              }`}
+            >
+              <input type="radio" name="discount-mode" className="sr-only" checked={p.mode === m.key} onChange={() => p.setMode(m.key)} />
+              {m.label}
+            </label>
+          ))}
+        </div>
+
+        {p.mode === "RULE" &&
+          (avail.isSuccess && !rules.length ? (
+            <p className="text-sm text-ink-3">مفيش خصومات جاهزة شغالة في الفرع ده النهارده.</p>
+          ) : (
+            <>
+              <Field label="اختار الخصم">
+                <Select value={p.ruleId} onChange={(e) => p.setRuleId(e.target.value)} data-testid="discount-rule">
+                  <option value="">—</option>
+                  {rules.map((r) => (
+                    <option key={r.id} value={r.id}>
+                      {`${r.nameAr} (\u2066${discountValueText(r, p.cur)}\u2069)`}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+              {picked && (
+                <p className="text-xs text-ink-2" data-testid="discount-rule-terms">
+                  {discountTermsText(picked, p.cur)}
+                  {picked.validTo && `، لحد ${fmtDay(picked.validTo)}`}
+                  {picked.remaining !== null && `، فاضل ${picked.remaining} ${picked.remaining === 1 ? "مرة واحدة" : "مرة"}`}.
+                </p>
+              )}
+            </>
+          ))}
+
+        {p.mode === "CODE" && (
+          <form
+            className="space-y-1"
+            onSubmit={(e) => {
+              e.preventDefault();
+              p.setCode(draft.trim());
+            }}
+          >
+            <p className="text-sm font-medium text-ink-2">الكود اللي مع المريض</p>
+            <div className="flex gap-2">
+              <Input
+                ltr
+                value={draft}
+                maxLength={40}
+                autoCapitalize="characters"
+                spellCheck={false}
+                aria-label="كود الخصم"
+                className="uppercase"
+                onChange={(e) => {
+                  setDraft(e.target.value);
+                  if (p.code) p.setCode("");
+                }}
+              />
+              <Button type="submit" disabled={!draft.trim()}>
+                طبّق
+              </Button>
+            </div>
+          </form>
+        )}
+
+        {p.mode === "MANUAL" && (
           <>
             <div className="grid grid-cols-2 gap-2">
               <Field label="نوع الخصم">
@@ -384,11 +507,24 @@ function DiscountPanel(p: {
                 <Input ltr inputMode="decimal" value={p.value} onChange={(e) => p.setValue(e.target.value)} />
               </Field>
             </div>
-            <Field label="سبب الخصم">
+            <Field label="سبب الخصم" hint="للموظفين بس، مش بيتطبع للمريض.">
               <Input value={p.reason} maxLength={200} onChange={(e) => p.setReason(e.target.value)} />
             </Field>
-            {!unlimited && limit && <p className="text-xs text-ink-3">أقصى خصم مسموحلك <bdi>{limit}</bdi>% من قيمة الطلب.</p>}
+            {!unlimited && limit && <p className="text-xs text-ink-3">أقصى خصم يدوي مسموحلك <bdi>{limit}</bdi>% من قيمة الطلب.</p>}
           </>
+        )}
+
+        {p.mode !== "NONE" && p.error && <Notice>{p.error}</Notice>}
+        {p.mode !== "NONE" && !p.error && p.applied?.kind === "RULE" && (
+          <p className="text-sm text-ok" data-testid="discount-applied">
+            اتطبق: {p.applied.name}
+            {p.applied.code && (
+              <>
+                {" "}
+                (<bdi dir="ltr">{p.applied.code}</bdi>)
+              </>
+            )}
+          </p>
         )}
       </div>
     </Panel>

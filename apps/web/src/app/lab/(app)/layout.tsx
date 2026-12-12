@@ -31,6 +31,7 @@ const nav: { href: string; label: string; permission?: string | string[]; module
   { href: "/inventory", label: "المخزون", permission: "inventory.view", module: "module.inventory" },
   { href: "/purchase-orders", label: "أوامر الشراء", permission: ["inventory.purchase", "inventory.purchase.approve"], module: "module.inventory" },
   { href: "/finance", label: "التقارير المالية", permission: "finance.view" },
+  { href: "/discounts", label: "الخصومات", permission: ["catalog.discounts", "finance.view"] },
   { href: "/catalog", label: "التحاليل والأسعار", permission: "catalog.read" },
   { href: "/branches", label: "الفروع", permission: "branches.read" },
   { href: "/staff", label: "الموظفين", permission: "employees.read" },

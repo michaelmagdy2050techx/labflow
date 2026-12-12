@@ -3,11 +3,10 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { Dialog } from "@/components/dialog";
 import { Money } from "@/components/lab";
 import { Button, Field, Input, Notice, Panel, Select } from "@/components/ui";
-import { errorText, labApi, useLab, useLabMutation } from "../../context";
-import { useBillingSettings } from "./hooks";
+import { errorText, labApi, useLab } from "../../context";
+import { DiscountLimitDialog } from "../discounts/form";
 import {
   can,
   currencyLabel,
@@ -215,39 +214,5 @@ export default function Orders() {
 
       <DiscountLimitDialog open={limits} onClose={() => setLimits(false)} />
     </div>
-  );
-}
-
-function DiscountLimitDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
-  const s = useBillingSettings();
-  const [value, setValue] = useState<string | null>(null);
-  const save = useLabMutation((v: string) => labApi.put("/v1/settings/billing", { discountLimitPercent: v }), onClose);
-  const shown = value ?? s.data?.discountLimitPercent ?? "";
-  return (
-    <Dialog open={open} onClose={onClose} title="حد الخصم للموظفين">
-      <form
-        className="space-y-3"
-        onSubmit={(e) => {
-          e.preventDefault();
-          save.mutate(shown.trim());
-        }}
-      >
-        <p className="text-sm text-ink-2">
-          أقصى نسبة خصم يقدر أي موظف بيسجل طلبات يديها من غير صلاحية الخصومات. صفر يعني الخصم محتاج صلاحية الخصومات دايماً.
-        </p>
-        <Field label="أقصى خصم (%)">
-          <Input ltr inputMode="decimal" value={shown} onChange={(e) => setValue(e.target.value)} required />
-        </Field>
-        {save.isError && <Notice>{errorText(save.error)}</Notice>}
-        <div className="flex justify-end gap-2">
-          <Button type="button" onClick={onClose}>
-            إلغاء
-          </Button>
-          <Button tone="primary" busy={save.isPending}>
-            حفظ
-          </Button>
-        </div>
-      </form>
-    </Dialog>
   );
 }
