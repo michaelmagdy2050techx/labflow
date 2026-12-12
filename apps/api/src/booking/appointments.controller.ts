@@ -13,6 +13,7 @@ import { TenantDb, type TenantClient } from '../database/tenant-db.service.js';
 import { EntitlementService } from '../entitlements/entitlements.service.js';
 import { labClock, nextNumber } from '../finance/numbering.js';
 import type { Prisma } from '../generated/prisma/client.js';
+import type { ActorType } from '../generated/prisma/enums.js';
 import { day } from '../inventory/stock.js';
 import { CurrentAccess, RequirePermission } from '../rbac/permission.guard.js';
 import { type Access, branchesWith, can } from '../rbac/rbac.service.js';
@@ -43,7 +44,7 @@ const Phone = z
     return p ?? '';
   });
 const Coord = (min: number, max: number) => z.string().regex(/^-?\d{1,3}(\.\d{1,6})?$/).refine((v) => Number(v) >= min && Number(v) <= max, 'إحداثيات مش صحيحة');
-const Address = z
+export const Address = z
   .object({
     text: z.string().trim().min(5, 'اكتب العنوان بالتفصيل').max(300),
     notes: text(300),
@@ -87,7 +88,7 @@ const ReasonBody = z.object({ reason: z.string().trim().min(3, 'اكتب الس�
 const person = { select: { id: true, fullNameAr: true, phone: true } } as const;
 export const aptSelect = {
   id: true, appointmentNo: true, type: true, source: true, status: true, scheduledStart: true, scheduledEnd: true, capacityKey: true, notes: true,
-  cancelledAt: true, cancelReason: true, checkedInAt: true, createdAt: true, branchId: true,
+  cancelledAt: true, cancelReason: true, checkedInAt: true, createdAt: true, branchId: true, accountId: true, requestedItems: true, quotedTotal: true,
   patient: { select: { id: true, patientNo: true, fullNameAr: true, phone: true } },
   branch: { select: { id: true, nameAr: true } },
   order: { select: { id: true, orderNo: true, status: true } },
@@ -100,10 +101,11 @@ export const aptSelect = {
     },
   },
 } satisfies Prisma.AppointmentSelect;
-type AptRow = Prisma.AppointmentGetPayload<{ select: typeof aptSelect }>;
+export type AptRow = Prisma.AppointmentGetPayload<{ select: typeof aptSelect }>;
 
-export const aptOut = ({ capacityKey: _k, homeVisit, ...a }: AptRow, timeZone: string) => ({
+export const aptOut = ({ capacityKey: _k, homeVisit, quotedTotal, ...a }: AptRow, timeZone: string) => ({
   ...a,
+  quotedTotal: quotedTotal ? money(quotedTotal.toString()) : null,
   ...labWall(a.scheduledStart, timeZone),
   endTime: labWall(a.scheduledEnd, timeZone).time,
   homeVisit: homeVisit && {
@@ -122,7 +124,7 @@ const scopeOf = (a: Access, perms: string[]): 'all' | string[] => {
 };
 
 /** Releases what a booking holds: its slot and, for a home visit, the collector's day. */
-async function freeUp(db: TenantClient, apt: AptRow, timeZone: string) {
+export async function freeUp(db: TenantClient, apt: AptRow, timeZone: string) {
   if (apt.capacityKey) await release(db, apt.capacityKey, apt.scheduledStart);
   if (apt.homeVisit?.collector) await unassign(db, apt.homeVisit.collector.id, apt.scheduledStart, timeZone);
 }
@@ -203,32 +205,9 @@ export class AppointmentsController {
       const patient = await db.patient.findFirst({ where: { id: b.patientId, anonymizedAt: null }, select: { id: true, isActive: true } });
       if (!patient?.isActive) throw AppError.badRequest('PATIENT_INVALID', 'المريض مش موجود أو موقوف.');
       const r = await this.resource(db, a, home ? { kind: 'zone', id: b.zoneId! } : { kind: 'branch', id: b.branchId! }, (x, br) => can(x, CREATE, br));
-      const slot = await slotAt(db, r, b.date, b.time, timeZone);
-      await reserve(db, p.tenantId, keyOf(r), slot.start, slot.capacity);
-      const zone = home ? await db.coverageZone.findUniqueOrThrow({ where: { id: r.id }, select: { branchId: true, travelFee: true } }) : null;
-      const appointmentNo = await nextNumber(db, p.tenantId, 'APT', timeZone);
-      const apt = await db.appointment.create({
-        data: {
-          tenantId: p.tenantId, appointmentNo, patientId: b.patientId, branchId: zone?.branchId ?? r.id, type: b.type, source: b.source, status: 'CONFIRMED',
-          scheduledStart: slot.start, scheduledEnd: slot.end, capacityKey: keyOf(r), notes: b.notes, createdById: p.userId,
-        },
-        select: { id: true },
-      });
-      if (home && zone) {
-        const visitNo = await nextNumber(db, p.tenantId, 'HV', timeZone);
-        const addr = b.address!;
-        const v = await db.homeVisit.create({
-          data: {
-            tenantId: p.tenantId, visitNo, appointmentId: apt.id, patientId: b.patientId, zoneId: r.id, addressText: addr.text, addressNotes: addr.notes,
-            contactPhone: addr.phone, latitude: addr.latitude, longitude: addr.longitude, travelFee: zone.travelFee,
-          },
-          select: { id: true },
-        });
-        await addEvent(db, p.tenantId, v.id, 'REQUESTED', p.userId);
-      }
-      const done = await db.appointment.findUniqueOrThrow({ where: { id: apt.id }, select: aptSelect });
-      await this.audit.record(p.tenantId, { actorType: 'STAFF', actorId: p.userId, action: 'appointment.create', entityType: 'Appointment', entityId: apt.id, metadata: { appointmentNo, type: b.type, date: b.date, time: b.time }, meta }, db);
-      return aptOut(done, timeZone);
+      const apt = await createBooking(db, { tenantId: p.tenantId, userId: p.userId }, r, { ...b, status: 'CONFIRMED', address: b.address ?? null }, timeZone);
+      await this.audit.record(p.tenantId, { actorType: 'STAFF', actorId: p.userId, action: 'appointment.create', entityType: 'Appointment', entityId: apt.id, metadata: { appointmentNo: apt.appointmentNo, type: b.type, date: b.date, time: b.time }, meta }, db);
+      return apt;
     });
   }
 
@@ -262,19 +241,7 @@ export class AppointmentsController {
   @RequirePermission(MANAGE)
   async reschedule(@CurrentStaff() p: StaffPrincipal, @CurrentAccess() a: Access, @Param('id', ParseUUIDPipe) id: string, @Body(new ZodPipe(MoveBody)) b: z.output<typeof MoveBody>, @Meta() meta: RequestMeta) {
     return this.change(p, a, id, MANAGE, meta, 'appointment.reschedule', async (db, apt, timeZone) => {
-      if (apt.status !== 'REQUESTED' && apt.status !== 'CONFIRMED') throw AppError.conflict('APPOINTMENT_NOT_OPEN', 'الميعاد ده مش مفتوح للتغيير.');
-      const hv = apt.homeVisit;
-      if (hv && !['REQUESTED', 'ASSIGNED', 'ACCEPTED'].includes(hv.status)) throw AppError.conflict('VISIT_STARTED', 'المندوب اتحرك للزيارة. مينفعش تتغير دلوقتي.');
-      const r: Resource = hv ? { kind: 'zone', id: hv.zone.id } : { kind: 'branch', id: apt.branchId };
-      const slot = await slotAt(db, r, b.date, b.time, timeZone);
-      if (slot.start.getTime() === apt.scheduledStart.getTime()) throw AppError.badRequest('SAME_SLOT', 'ده نفس الميعاد الحالي.');
-      await freeUp(db, apt, timeZone);
-      await reserve(db, p.tenantId, keyOf(r), slot.start, slot.capacity);
-      await db.appointment.update({ where: { id }, data: { scheduledStart: slot.start, scheduledEnd: slot.end, capacityKey: keyOf(r) } });
-      if (hv) {
-        await db.homeVisit.update({ where: { id: hv.id }, data: { status: 'REQUESTED', collectorId: null, assignedAt: null, acceptedAt: null } });
-        await addEvent(db, p.tenantId, hv.id, 'REQUESTED', p.userId, { note: `اتغير الميعاد لـ ${b.date} ${b.time}` });
-      }
+      await moveAppointment(db, p, apt, b.date, b.time, timeZone);
       return { from: labWall(apt.scheduledStart, timeZone), to: b };
     });
   }
@@ -333,7 +300,7 @@ export class AppointmentsController {
 }
 
 /** Cancels a booking and gives back its slot (and collector day); shared with the dispatch board. */
-export async function cancelAppointment(db: TenantClient, p: StaffPrincipal, apt: AptRow, reason: string, timeZone: string) {
+export async function cancelAppointment(db: TenantClient, p: Actor, apt: AptRow, reason: string, timeZone: string) {
   const open = apt.status === 'REQUESTED' || apt.status === 'CONFIRMED' || (apt.status === 'CHECKED_IN' && !apt.order && apt.type !== 'HOME_COLLECTION');
   if (!open) throw AppError.conflict('APPOINTMENT_NOT_OPEN', apt.status === 'CANCELLED' ? 'الميعاد ده اتلغى قبل كده.' : 'الميعاد ده اتقفل ومينفعش يتلغى.');
   const hv = apt.homeVisit;
@@ -342,7 +309,80 @@ export async function cancelAppointment(db: TenantClient, p: StaffPrincipal, apt
   await db.appointment.update({ where: { id: apt.id }, data: { status: 'CANCELLED', cancelledAt: new Date(), cancelReason: reason } });
   if (hv) {
     await db.homeVisit.update({ where: { id: hv.id }, data: { status: 'CANCELLED' } });
-    await addEvent(db, p.tenantId, hv.id, 'CANCELLED', p.userId, { note: reason });
+    await addEvent(db, p.tenantId, hv.id, 'CANCELLED', p.userId, { note: reason, actorType: p.actorType });
   }
+}
+
+/** Who acts on a booking: a staff member, or the patient account that made it online. */
+export interface Actor {
+  tenantId: string;
+  userId: string;
+  actorType?: ActorType;
+}
+
+/** Moves an open booking to another slot of the same branch or zone; a home visit goes back to dispatch. */
+export async function moveAppointment(db: TenantClient, p: Actor, apt: AptRow, date: string, time: string, timeZone: string) {
+  if (apt.status !== 'REQUESTED' && apt.status !== 'CONFIRMED') throw AppError.conflict('APPOINTMENT_NOT_OPEN', 'الميعاد ده مش مفتوح للتغيير.');
+  const hv = apt.homeVisit;
+  if (hv && !['REQUESTED', 'ASSIGNED', 'ACCEPTED'].includes(hv.status)) throw AppError.conflict('VISIT_STARTED', 'المندوب اتحرك للزيارة. مينفعش تتغير دلوقتي.');
+  const r: Resource = hv ? { kind: 'zone', id: hv.zone.id } : { kind: 'branch', id: apt.branchId };
+  const slot = await slotAt(db, r, date, time, timeZone);
+  if (slot.start.getTime() === apt.scheduledStart.getTime()) throw AppError.badRequest('SAME_SLOT', 'ده نفس الميعاد الحالي.');
+  await freeUp(db, apt, timeZone);
+  await reserve(db, p.tenantId, keyOf(r), slot.start, slot.capacity);
+  await db.appointment.update({ where: { id: apt.id }, data: { scheduledStart: slot.start, scheduledEnd: slot.end, capacityKey: keyOf(r) } });
+  if (hv) {
+    await db.homeVisit.update({ where: { id: hv.id }, data: { status: 'REQUESTED', collectorId: null, assignedAt: null, acceptedAt: null } });
+    await addEvent(db, p.tenantId, hv.id, 'REQUESTED', p.userId, { note: `اتغير الميعاد لـ ${date} ${time}`, actorType: p.actorType });
+  }
+  return slot;
+}
+
+export interface BookingInput {
+  patientId: string;
+  type: 'BRANCH_VISIT' | 'HOME_COLLECTION';
+  date: string;
+  time: string;
+  source: 'PHONE' | 'WALK_IN' | 'ONLINE';
+  status: 'REQUESTED' | 'CONFIRMED';
+  notes: string | null;
+  address: { text: string; notes: string | null; phone: string; latitude: string | null; longitude: string | null } | null;
+  accountId?: string;
+  requestedItems?: Prisma.InputJsonValue;
+  quotedTotal?: string;
+}
+
+/**
+ * Takes one place of the slot (atomic counter: never overbooked) and creates the booking, plus the home visit
+ * for a home collection. The caller has checked the patient and that the branch or zone may be used.
+ */
+export async function createBooking(db: TenantClient, p: Actor, r: Resource, b: BookingInput, timeZone: string) {
+  const home = r.kind === 'zone';
+  const slot = await slotAt(db, r, b.date, b.time, timeZone);
+  await reserve(db, p.tenantId, keyOf(r), slot.start, slot.capacity);
+  const zone = home ? await db.coverageZone.findUniqueOrThrow({ where: { id: r.id }, select: { branchId: true, travelFee: true } }) : null;
+  const appointmentNo = await nextNumber(db, p.tenantId, 'APT', timeZone);
+  const staff = (p.actorType ?? 'STAFF') === 'STAFF';
+  const apt = await db.appointment.create({
+    data: {
+      tenantId: p.tenantId, appointmentNo, patientId: b.patientId, branchId: zone?.branchId ?? r.id, type: b.type, source: b.source, status: b.status,
+      scheduledStart: slot.start, scheduledEnd: slot.end, capacityKey: keyOf(r), notes: b.notes, createdById: staff ? p.userId : null,
+      accountId: b.accountId ?? null, requestedItems: b.requestedItems, quotedTotal: b.quotedTotal ?? null,
+    },
+    select: { id: true },
+  });
+  if (home && zone) {
+    if (!b.address) throw AppError.badRequest('ADDRESS_REQUIRED', 'اكتب عنوان الزيارة.');
+    const visitNo = await nextNumber(db, p.tenantId, 'HV', timeZone);
+    const v = await db.homeVisit.create({
+      data: {
+        tenantId: p.tenantId, visitNo, appointmentId: apt.id, patientId: b.patientId, zoneId: r.id, addressText: b.address.text, addressNotes: b.address.notes,
+        contactPhone: b.address.phone, latitude: b.address.latitude, longitude: b.address.longitude, travelFee: zone.travelFee,
+      },
+      select: { id: true },
+    });
+    await addEvent(db, p.tenantId, v.id, 'REQUESTED', p.userId, { actorType: p.actorType });
+  }
+  return aptOut(await db.appointment.findUniqueOrThrow({ where: { id: apt.id }, select: aptSelect }), timeZone);
 }
 

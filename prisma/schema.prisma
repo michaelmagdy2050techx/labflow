@@ -1260,6 +1260,7 @@ model PatientAccount {
 
   @@unique([tenantId, id])
   @@unique([tenantId, phone])
+  @@unique([tenantId, email])
 }
 
 model Patient {
@@ -1889,6 +1890,10 @@ model Appointment {
   cancelledAt    DateTime?
   cancelReason   String?
   checkedInAt    DateTime?
+  /// what the patient asked for when booking online: [{testId|packageId, nameAr}] (priced again at the order)
+  requestedItems Json?
+  /// the online quote shown to the patient (items + travel fee), for reference only
+  quotedTotal    Decimal?          @db.Decimal(14, 2)
   createdById    String?           @db.Uuid
   createdAt      DateTime          @default(now())
   updatedAt      DateTime          @updatedAt
