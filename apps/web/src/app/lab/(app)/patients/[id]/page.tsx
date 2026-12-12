@@ -21,6 +21,7 @@ import {
   sexLabel,
   Tag,
 } from "../../../model";
+import { ConsentsPanel } from "../consents";
 import { PatientDialog } from "../patient-form";
 
 interface Medical {
@@ -100,6 +101,8 @@ export default function PatientPage() {
         </Panel>
         {can(c.access, "patients.medical") ? <MedicalPanel id={p.id} female={p.sex === "FEMALE"} /> : null}
       </div>
+
+      <ConsentsPanel patientId={p.id} />
 
       {can(c.access, "orders.read") && <OrdersPanel id={p.id} />}
 

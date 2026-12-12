@@ -1,14 +1,15 @@
 "use client";
 
 import { zodResolver } from "@hookform/resolvers/zod";
-import { useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { type ReactNode, useState } from "react";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
 import { Dialog } from "@/components/dialog";
 import { Button, Field, Input, Notice, Select } from "@/components/ui";
 import { ApiError } from "@/lib/api";
 import { errorText, labApi, useLab, useLabMutation } from "../../context";
-import { ageText, type Patient, sexLabel } from "../../model";
+import { ageText, can, type Patient, type PrivacyPolicy, sexLabel } from "../../model";
 
 const Form = z.object({
   fullNameAr: z.string().trim().min(2, "اكتب اسم المريض"),
@@ -23,6 +24,8 @@ const Form = z.object({
   preferredBranchId: z.string(),
 });
 type FormValues = z.infer<typeof Form>;
+
+const NO_CONSENTS = { dataProcessing: false, resultMessages: false, marketing: false };
 
 /** 1 Jan of the year someone of that age was born, used when only the age is known. */
 const birthFromAge = (years: string) => `${new Date().getFullYear() - Number(years)}-01-01`;
@@ -51,10 +54,21 @@ export function PatientDialog({ patient, open, onClose, onSaved }: { patient: Pa
   });
   const [failure, setFailure] = useState<string | null>(null);
   const [candidates, setCandidates] = useState<Patient[] | null>(null);
+  // what the patient agreed to at the desk; only for new patients, and only staff allowed to record consents
+  const askConsents = isNew && can(c.access, "patients.consents");
+  const [agreed, setAgreed] = useState(NO_CONSENTS);
+  const policyQ = useQuery({
+    queryKey: ["privacy-policy"],
+    queryFn: () => labApi.get<{ current: PrivacyPolicy | null }>("/v1/privacy-policy"),
+    enabled: open && askConsents,
+    retry: false,
+  });
+  const policy = policyQ.data?.current ?? null;
   const close = () => {
     reset();
     setFailure(null);
     setCandidates(null);
+    setAgreed(NO_CONSENTS);
     onClose();
   };
 
@@ -71,7 +85,14 @@ export function PatientDialog({ patient, open, onClose, onSaved }: { patient: Pa
         addressText: v.addressText || null,
         preferredBranchId: v.preferredBranchId || null,
       };
-      return isNew ? labApi.post<Patient>("/v1/patients", { ...body, confirmDuplicate }) : labApi.patch<Patient>(`/v1/patients/${patient.id}`, body);
+      const dataProcessing = agreed.dataProcessing && !!policy;
+      const consents =
+        askConsents && (dataProcessing || agreed.resultMessages || agreed.marketing)
+          ? { dataProcessing, resultMessages: agreed.resultMessages, marketing: agreed.marketing, ...(dataProcessing && policy ? { policyVersion: policy.version } : {}) }
+          : undefined;
+      return isNew
+        ? labApi.post<Patient>("/v1/patients", { ...body, confirmDuplicate, ...(consents ? { consents } : {}) })
+        : labApi.patch<Patient>(`/v1/patients/${patient.id}`, body);
     },
     (p) => {
       close();
@@ -192,6 +213,32 @@ export function PatientDialog({ patient, open, onClose, onSaved }: { patient: Pa
           <Field label="العنوان (اختياري)">
             <Input {...register("addressText")} />
           </Field>
+          {askConsents && (
+            <fieldset className="space-y-2 rounded-md border border-line px-3 pb-3 pt-1" data-testid="new-patient-consents">
+              <legend className="px-1 text-sm font-medium text-ink-2">موافقات المريض (اختياري)</legend>
+              <p className="text-xs text-ink-3">علّم بس على اللي المريض وافق عليه بنفسه. تقدر تسجلها أو تغيّرها بعدين من ملفه.</p>
+              <Check checked={agreed.dataProcessing && !!policy} disabled={!policy} onChange={(v) => setAgreed({ ...agreed, dataProcessing: v })}>
+                قرا سياسة الخصوصية {policy && <>(نسخة <bdi>{policy.version}</bdi>) </>}ووافق عليها
+              </Check>
+              <p className="ps-6 text-xs text-ink-3">
+                {policy ? (
+                  <a href="/privacy" target="_blank" rel="noopener" className="text-cobalt-ink hover:underline">
+                    افتح السياسة عشان المريض يقراها
+                  </a>
+                ) : policyQ.isPending && policyQ.fetchStatus !== "idle" ? (
+                  "جاري التحميل…"
+                ) : (
+                  "المعمل لسه منشرش سياسة الخصوصية، فمينفعش تتسجل موافقة عليها."
+                )}
+              </p>
+              <Check checked={agreed.resultMessages} onChange={(v) => setAgreed({ ...agreed, resultMessages: v })}>
+                موافق إن المعمل يبعتله رسالة لما نتايجه تجهز (فيها رابط بس، من غير نتايج)
+              </Check>
+              <Check checked={agreed.marketing} onChange={(v) => setAgreed({ ...agreed, marketing: v })}>
+                موافق إن المعمل يبعتله عروض وأخبار
+              </Check>
+            </fieldset>
+          )}
           <div className="flex justify-end gap-2 pt-2">
             <Button type="button" onClick={close}>
               إلغاء
@@ -203,5 +250,14 @@ export function PatientDialog({ patient, open, onClose, onSaved }: { patient: Pa
         </form>
       )}
     </Dialog>
+  );
+}
+
+function Check({ checked, disabled, onChange, children }: { checked: boolean; disabled?: boolean; onChange: (v: boolean) => void; children: ReactNode }) {
+  return (
+    <label className={`flex items-start gap-2 text-sm ${disabled ? "text-ink-3" : "text-ink"}`}>
+      <input type="checkbox" className="mt-0.5 size-4 shrink-0 accent-cobalt" checked={checked} disabled={disabled} onChange={(e) => onChange(e.target.checked)} />
+      <span>{children}</span>
+    </label>
   );
 }

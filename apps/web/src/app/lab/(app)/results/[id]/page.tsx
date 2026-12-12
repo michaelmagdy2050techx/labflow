@@ -100,7 +100,7 @@ export default function ResultsPage() {
               اعتمد الجاهز ({approvable.length})
             </Button>
           )}
-          {toRelease.length > 0 && o.patient.email && (
+          {toRelease.length > 0 && o.patient.email && o.patient.messagesAllowed && (
             <label className="inline-flex items-center gap-2 text-sm text-ink-2">
               <input type="checkbox" className="size-4 accent-cobalt" checked={notify} onChange={(e) => setNotify(e.target.checked)} />
               ابعت للمريض رابط النتايج على الإيميل
@@ -113,7 +113,8 @@ export default function ResultsPage() {
           )}
           {reports.length > 0 && (
             <a href={`/report/${o.id}`} target="_blank" rel="noopener" className="inline-flex items-center rounded-md border border-line bg-paper px-3.5 py-2 text-sm font-medium hover:bg-bench">
-              التقرير (نسخة <bdi>{reports[0]!.version}</bdi>)
+              {/* one span: in a flex box the space before <bdi> would be trimmed */}
+              <span>التقرير (نسخة <bdi>{reports[0]!.version}</bdi>)</span>
             </a>
           )}
         </div>
@@ -167,10 +168,10 @@ export default function ResultsPage() {
         </Panel>
       )}
 
-      <PatientNotices orderId={o.id} branchId={o.branchId} patientId={o.patient.id} fallback={{ email: o.patient.email, notifications: sheet.data.notifications, released: reports.length > 0 }} />
+      <PatientNotices orderId={o.id} branchId={o.branchId} patientId={o.patient.id} fallback={{ email: o.patient.email, messagesAllowed: o.patient.messagesAllowed, notifications: sheet.data.notifications, released: reports.length > 0 }} />
 
       <DecisionDialog d={deciding} onClose={() => setDeciding(null)} />
-      <AmendDialog r={amending} hasEmail={!!o.patient.email} onClose={() => setAmending(null)} onDone={(s) => { release.reset(); setAmendNotice(s); }} />
+      <AmendDialog r={amending} notifiable={!o.patient.messagesAllowed ? "no_consent" : o.patient.email ? "yes" : "no_email"} onClose={() => setAmending(null)} onDone={(s) => { release.reset(); setAmendNotice(s); }} />
       <HistoryDialog r={history} onClose={() => setHistory(null)} />
       <Dialog open={release.error instanceof ApiError && release.error.code === "BALANCE_DUE" && !release.isPending} onClose={() => { if (release.isError) release.reset(); }} title="فيه فلوس على الطلب">
         <p className="text-sm text-ink-2">
@@ -398,7 +399,8 @@ function AfterRelease({ head, r }: { head: string; r: ResultSheet }) {
   return <Notice tone={extra?.tone ?? "ok"}>{head} {extra?.text}</Notice>;
 }
 
-function AmendDialog({ r, hasEmail, onClose, onDone }: { r: LabResult | null; hasEmail: boolean; onClose: () => void; onDone: (s: ResultSheet) => void }) {
+function AmendDialog({ r, notifiable, onClose, onDone }: { r: LabResult | null; notifiable: "yes" | "no_email" | "no_consent"; onClose: () => void; onDone: (s: ResultSheet) => void }) {
+  const hasEmail = notifiable === "yes";
   const [notify, setNotify] = useState(true);
   const [value, setValue] = useState("");
   const [optionId, setOptionId] = useState("");
@@ -459,7 +461,9 @@ function AmendDialog({ r, hasEmail, onClose, onDone }: { r: LabResult | null; ha
             ابعت للمريض رابط النسخة الجديدة على الإيميل
           </label>
         ) : (
-          <p className="text-xs text-ink-3">المريض ملوش إيميل متسجل، فبلّغه بالتعديل بنفسك.</p>
+          <p className="text-xs text-ink-3">
+            {notifiable === "no_consent" ? "المريض مش موافق على رسايل النتايج، فمش هيتبعتله رابط. بلّغه بالتعديل بنفسك." : "المريض ملوش إيميل متسجل، فبلّغه بالتعديل بنفسك."}
+          </p>
         )}
         {amend.isError && <Notice>{why(amend.error)}</Notice>}
         <div className="flex justify-end gap-2">

@@ -217,6 +217,62 @@ export function ageText(birthDate: string | null): string {
   return `${Math.max(0, Math.floor((now.getTime() - b.getTime()) / 86_400_000))} يوم`;
 }
 
+// ---- consents ----
+export type ConsentType = "DATA_PROCESSING" | "RESULT_MESSAGES" | "MARKETING_MESSAGES" | "DOCTOR_ACCESS";
+export type ConsentState = "GRANTED" | "REFUSED" | "EXPIRED" | "NONE";
+/** STAFF (with the name, staff screens only), LAB (the patient's view of staff), PORTAL (decided in the patient portal) */
+export interface ConsentBy {
+  kind: "STAFF" | "LAB" | "PORTAL";
+  name: string | null;
+}
+export interface ConsentItem {
+  type: Exclude<ConsentType, "DOCTOR_ACCESS">;
+  title: string;
+  /** what the patient agrees to, in the patient's words */
+  statement: string;
+  state: ConsentState;
+  currentVersion: string | null;
+  /** agreed to an older policy or wording */
+  outdated: boolean;
+  /** withdrawn: a "no" after a "yes" on the same consent (vs. a first refusal) */
+  last: { granted: boolean; withdrawn: boolean; at: string; version: string; by: ConsentBy } | null;
+}
+export interface DoctorConsent {
+  doctor: { id: string; doctorNo: string; fullNameAr: string; specialty: string | null; isActive: boolean };
+  state: ConsentState;
+  at: string;
+  expiresAt: string | null;
+  /** last day covered, in the lab's calendar */
+  expiresOn: string | null;
+  by: ConsentBy;
+}
+export interface ConsentEntry {
+  id: string;
+  type: string;
+  title: string;
+  granted: boolean;
+  withdrawn: boolean;
+  at: string;
+  version: string;
+  doctor: { id: string; fullNameAr: string } | null;
+  expiresOn: string | null;
+  by: ConsentBy;
+}
+export interface ConsentView {
+  policy: { version: string; publishedAt: string } | null;
+  consents: ConsentItem[];
+  doctors: DoctorConsent[];
+  statements: { DOCTOR_ACCESS: { title: string; statement: string } };
+  history: ConsentEntry[];
+}
+export interface PrivacyPolicy {
+  version: string;
+  content: string;
+  publishedAt: string;
+}
+export const consentStateLabel: Record<ConsentState, string> = { GRANTED: "موافق", REFUSED: "مش موافق", EXPIRED: "انتهت", NONE: "لسه متسجلش" };
+export const consentTone: Record<ConsentState, "ok" | "quiet" | "warn"> = { GRANTED: "ok", REFUSED: "quiet", EXPIRED: "quiet", NONE: "quiet" };
+
 // ---- catalog ----
 
 export type ResultType = "NUMERIC" | "TEXT" | "OPTION" | "CALCULATED";
@@ -755,7 +811,8 @@ export interface LabResult {
   returned: { by: string; comment: string | null; at: string; stage: string } | null;
   lastDecision: { stage: string; decision: string; comment: string | null; version: number; at: string; actor: { id: string; fullNameAr: string } } | null;
 }
-export type NoticeOutcome = "SENT" | "FAILED" | "NO_EMAIL";
+/** NO_CONSENT: the patient has not agreed to result messages, so nothing was sent */
+export type NoticeOutcome = "SENT" | "FAILED" | "NO_EMAIL" | "NO_CONSENT";
 export interface PatientNotice {
   id: string;
   channel: "EMAIL" | "SMS" | "WHATSAPP" | "IN_APP" | "PUSH";
@@ -767,7 +824,7 @@ export interface PatientNotice {
   reportVersion: number | null;
 }
 export interface ResultSheet {
-  order: OrderSpecimens["order"] & { balanceDue: string; patient: { email: string | null } };
+  order: OrderSpecimens["order"] & { balanceDue: string; patient: { email: string | null; messagesAllowed: boolean } };
   reports: { id: string; version: number; status: "DRAFT" | "FINAL" | "AMENDED" | "REVOKED"; releasedAt: string | null; amendmentReason: string | null }[];
   results: LabResult[];
   notifications: PatientNotice[];

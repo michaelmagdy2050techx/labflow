@@ -11,13 +11,13 @@ const codeIn = (text: string) => /\n(\d{6})\n/.exec(text)?.[1] ?? null;
 const POLICY_V1 = 'المعمل بيسجل بياناتك عشان يعملك التحاليل ويطلعلك النتايج، ومبيدّيهاش لحد من غير إذنك إلا لو القانون طلب كده.';
 const POLICY_V2 = `${POLICY_V1}\nوبنحتفظ بالنتايج المدة اللي القانون بيحددها.`;
 
-type Consent = { type: string; state: string; outdated: boolean; currentVersion: string | null; last: { granted: boolean; version: string; by: { kind: string; name: string | null } } | null };
+type Consent = { type: string; state: string; outdated: boolean; currentVersion: string | null; last: { granted: boolean; withdrawn: boolean; version: string; by: { kind: string; name: string | null } } | null };
 type View = {
   changed?: boolean;
   policy: { version: string } | null;
   consents: Consent[];
   doctors: { doctor: { id: string; fullNameAr: string }; state: string; expiresOn: string | null; by: { kind: string; name: string | null } }[];
-  history: { type: string; granted: boolean; version: string; doctor: { id: string } | null; by: { kind: string; name: string | null } }[];
+  history: { type: string; granted: boolean; withdrawn: boolean; version: string; doctor: { id: string } | null; by: { kind: string; name: string | null } }[];
 };
 const of = (v: View, type: string) => v.consents.find((c) => c.type === type)!;
 
@@ -131,8 +131,11 @@ describe('patient consents and the privacy policy', () => {
 
     const off = (await decide(reception, patient, { type: 'RESULT_MESSAGES', granted: false })).body as View;
     expect(of(off, 'RESULT_MESSAGES').state).toBe('REFUSED');
-    expect(off.history.map((h) => [h.type, h.granted, h.version])).toEqual([
-      ['RESULT_MESSAGES', false, '1'], ['DATA_PROCESSING', true, '2'], ['DATA_PROCESSING', true, '1'], ['MARKETING_MESSAGES', false, '1'], ['RESULT_MESSAGES', true, '1'],
+    // a "no" after a "yes" reads as a withdrawal; a first "no" is a refusal
+    expect(of(off, 'RESULT_MESSAGES').last).toMatchObject({ granted: false, withdrawn: true });
+    expect(of(off, 'MARKETING_MESSAGES').last).toMatchObject({ granted: false, withdrawn: false });
+    expect(off.history.map((h) => [h.type, h.granted, h.withdrawn, h.version])).toEqual([
+      ['RESULT_MESSAGES', false, true, '1'], ['DATA_PROCESSING', true, false, '2'], ['DATA_PROCESSING', true, false, '1'], ['MARKETING_MESSAGES', false, false, '1'], ['RESULT_MESSAGES', true, false, '1'],
     ]);
 
     const rows = await t.platformDb.patientConsent.findMany({ where: { tenantId: s.lab.id, patientId: patient }, orderBy: { at: 'asc' } });
@@ -172,6 +175,7 @@ describe('patient consents and the privacy policy', () => {
 
     const w = (await decide(reception, patient, { type: 'DOCTOR_ACCESS', granted: false, doctorId: dr })).body as View;
     expect(w.doctors[0]).toMatchObject({ state: 'REFUSED', expiresOn: null });
+    expect(w.history[0]).toMatchObject({ type: 'DOCTOR_ACCESS', granted: false, withdrawn: true, doctor: { id: dr } });
     expect(await open()).toEqual([]);
     expect(((await decide(reception, patient, { type: 'DOCTOR_ACCESS', granted: false, doctorId: dr })).body as View).changed).toBe(false);
     // a doctor never given access needs no refusal on file

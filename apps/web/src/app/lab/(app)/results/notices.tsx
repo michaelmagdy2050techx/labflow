@@ -24,6 +24,7 @@ export function noticeText(n: NoticeOutcome | null | undefined, email: string | 
   if (n === "SENT") return { tone: "ok", text: `واتبعت للمريض رابط النتايج على ${email ?? "إيميله"}.` };
   if (n === "FAILED") return { tone: "warn", text: "بس إيميل المريض مااتبعتش. ابعته تاني من صفحة الطلب كمان شوية." };
   if (n === "NO_EMAIL") return { tone: "warn", text: "المريض ملوش إيميل، فمااتبعتلوش حاجة. من صفحة الطلب اعمل له رابط يفتحه بكود الإيصال وابعته على واتساب، أو سلّمه التقرير مطبوع." };
+  if (n === "NO_CONSENT") return { tone: "warn", text: "المريض مش موافق إن المعمل يبعتله رسايل بالنتايج، فمااتبعتلوش حاجة. لو وافق، سجّل موافقته من ملفه وابعتله الرابط من صفحة الطلب." };
   return null;
 }
 
@@ -32,7 +33,17 @@ export function noticeText(n: NoticeOutcome | null | undefined, email: string | 
  * the link again, make a link to hand over (it opens with the receipt code) and replace a lost receipt code.
  * Others see the list that came with the results sheet.
  */
-export function PatientNotices({ orderId, branchId, patientId, fallback }: { orderId: string; branchId: string; patientId: string; fallback?: { email: string | null; notifications: PatientNotice[]; released: boolean } }) {
+export function PatientNotices({
+  orderId,
+  branchId,
+  patientId,
+  fallback,
+}: {
+  orderId: string;
+  branchId: string;
+  patientId: string;
+  fallback?: { email: string | null; messagesAllowed: boolean; notifications: PatientNotice[]; released: boolean };
+}) {
   const c = useLab();
   const manage = can(c.access, "reports.manage", branchId);
   const [link, setLink] = useState<ManualLink | null>(null);
@@ -40,7 +51,7 @@ export function PatientNotices({ orderId, branchId, patientId, fallback }: { ord
   const [rotating, setRotating] = useState(false);
   const q = useQuery({
     queryKey: ["patient-notices", orderId],
-    queryFn: () => labApi.get<{ released: boolean; email: string | null; hasPhone: boolean; notifications: PatientNotice[] }>(`/v1/orders/${orderId}/patient-notices`),
+    queryFn: () => labApi.get<{ released: boolean; messagesAllowed: boolean; email: string | null; hasPhone: boolean; notifications: PatientNotice[] }>(`/v1/orders/${orderId}/patient-notices`),
     enabled: manage,
   });
   const resend = useLabMutation(() => labApi.post<{ notice: NoticeOutcome }>(`/v1/orders/${orderId}/notify-patient`));
@@ -66,7 +77,7 @@ export function PatientNotices({ orderId, branchId, patientId, fallback }: { ord
     <Panel
       title="رسايل المريض"
       actions={
-        manage ? (
+        manage && data.messagesAllowed ? (
           <div className="flex flex-wrap gap-2">
             {data.email && (
               <Button busy={resend.isPending} onClick={() => resend.mutate()}>
@@ -81,7 +92,16 @@ export function PatientNotices({ orderId, branchId, patientId, fallback }: { ord
       }
     >
       <div className="space-y-2 px-4 py-3 text-sm">
-        {!data.email && (
+        {!data.messagesAllowed && (
+          <p className="text-ink-2" data-testid="no-consent">
+            المريض مش موافق إن المعمل يبعتله رسايل بالنتايج، فمش هيتبعتله إيميل ولا رابط.{" "}
+            <Link href={`/patients/${patientId}`} className="text-cobalt-ink hover:underline">
+              لو وافق، سجّل موافقته من ملفه
+            </Link>
+            .
+          </p>
+        )}
+        {data.messagesAllowed && !data.email && (
           <p className="text-ink-2">
             المريض ملوش إيميل.{" "}
             {manage ? (

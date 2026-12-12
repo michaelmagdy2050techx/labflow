@@ -36,6 +36,7 @@ const nav: { href: string; label: string; permission?: string | string[]; module
   { href: "/branches", label: "الفروع", permission: "branches.read" },
   { href: "/staff", label: "الموظفين", permission: "employees.read" },
   { href: "/roles", label: "الأدوار والصلاحيات", permission: "employees.read" },
+  { href: "/privacy-policy", label: "سياسة الخصوصية", permission: ["settings.manage", "patients.consents"] },
   { href: "/subscription", label: "الاشتراك", permission: "billing.manage", whileSuspended: true },
 ];
 
@@ -58,6 +59,20 @@ export default function LabShell({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (signedOut) router.replace("/login");
   }, [signedOut, router]);
+  // The section list is longer than the screen: bring the current section into view inside its own list
+  // (the sidebar scrolls up and down, the phone bar sideways) without moving the page.
+  const navReady = ctx.isSuccess;
+  useEffect(() => {
+    if (!navReady) return;
+    for (const el of document.querySelectorAll<HTMLElement>('nav[data-sections] [aria-current="page"]')) {
+      const list = el.parentElement!;
+      const box = list.getBoundingClientRect();
+      const r = el.getBoundingClientRect();
+      if (box.width === 0) continue; // hidden at this screen size
+      if (r.top < box.top || r.bottom > box.bottom) list.scrollTop += r.top - box.top - (box.height - r.height) / 2;
+      if (r.left < box.left || r.right > box.right) list.scrollLeft += r.left - box.left - (box.width - r.width) / 2;
+    }
+  }, [path, navReady]);
 
   if (ctx.isPending || signedOut) return <p className="grid min-h-dvh place-items-center text-sm text-ink-3">جاري التحميل…</p>;
   if (ctx.isError) {
@@ -97,7 +112,7 @@ export default function LabShell({ children }: { children: ReactNode }) {
               {c.branches.length === 1 ? c.branches[0]!.nameAr : `${c.branches.filter((b) => b.isActive).length} فروع`}
             </p>
           </div>
-          <nav aria-label="أقسام المعمل" className="flex flex-1 flex-col gap-0.5 overflow-y-auto px-3 py-4 text-sm">
+          <nav aria-label="أقسام المعمل" data-sections className="flex flex-1 flex-col gap-0.5 overflow-y-auto px-3 py-4 text-sm">
             {links(
               "rounded-md px-2 py-1.5 text-ink-2 hover:bg-bench hover:text-ink aria-[current=page]:bg-cobalt-wash aria-[current=page]:font-medium aria-[current=page]:text-cobalt-ink",
             )}
@@ -121,7 +136,7 @@ export default function LabShell({ children }: { children: ReactNode }) {
                 </button>
               </div>
             </div>
-            <nav aria-label="أقسام المعمل" className="flex gap-1 overflow-x-auto px-4 pb-2 text-sm lg:hidden">
+            <nav aria-label="أقسام المعمل" data-sections className="flex gap-1 overflow-x-auto px-4 pb-2 text-sm lg:hidden">
               {links("shrink-0 rounded-md px-2.5 py-1 text-ink-2 aria-[current=page]:bg-cobalt-wash aria-[current=page]:font-medium aria-[current=page]:text-cobalt-ink")}
             </nav>
           </header>

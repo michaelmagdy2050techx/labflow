@@ -23,8 +23,9 @@ import {
   useMe,
   why,
 } from "../patient-kit";
+import { PrivacyTab } from "./privacy-tab";
 
-type Tab = "bookings" | "results" | "invoices" | "family";
+type Tab = "bookings" | "results" | "invoices" | "family" | "privacy";
 interface ResultItem {
   id: string;
   orderNo: string;
@@ -69,7 +70,7 @@ interface InvoiceDetail {
 }
 const longDate = (iso: string) => new Date(iso).toLocaleDateString("ar-EG-u-nu-latn", { day: "numeric", month: "long", year: "numeric" });
 
-/** The patient's own space on the lab's site: bookings (move or cancel within the lab's notice), released results, bills, family. */
+/** The patient's own space on the lab's site: bookings (move or cancel within the lab's notice), released results, bills, family, privacy choices. */
 export default function PortalPage() {
   const { me, signedOut, pending, error } = useMe();
   const [tab, setTab] = useState<Tab>("bookings");
@@ -131,6 +132,7 @@ export default function PortalPage() {
                 ["results", "النتايج"],
                 ["invoices", "الفواتير"],
                 ["family", "العيلة"],
+                ["privacy", "الخصوصية"],
               ] as const
             ).map(([k, label]) => (
               <button
@@ -148,6 +150,7 @@ export default function PortalPage() {
           {tab === "results" && <Results onOpen={setReport} />}
           {tab === "invoices" && <Invoices onOpen={setInvoice} />}
           {tab === "family" && <Family people={me.people} waiting={me.waitingForLab} />}
+          {tab === "privacy" && <PrivacyTab />}
         </>
       )}
     </PatientShell>

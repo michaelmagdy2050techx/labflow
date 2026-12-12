@@ -164,8 +164,16 @@ export async function consentView(db: TenantClient, patientId: string, audience:
     const k = `${r.type}:${r.doctorId ?? ''}`;
     if (!latest.has(k)) latest.set(k, r);
   }
+  // A "no" that follows a "yes" on the same consent is a withdrawal, not a refusal (rows are newest first).
+  const withdrew = new Set<string>();
+  const before = new Map<string, boolean>();
+  for (const r of [...rows].reverse()) {
+    const k = `${r.type}:${r.doctorId ?? ''}`;
+    if (!r.granted && before.get(k)) withdrew.add(r.id);
+    before.set(k, r.granted);
+  }
   const doctorIds = [...new Set(rows.flatMap((r) => (r.doctorId ? [r.doctorId] : [])))];
-  const doctors = doctorIds.length ? await db.doctor.findMany({ where: { id: { in: doctorIds } }, select: { id: true, fullNameAr: true, specialty: true, isActive: true } }) : [];
+  const doctors = doctorIds.length ? await db.doctor.findMany({ where: { id: { in: doctorIds } }, select: { id: true, doctorNo: true, fullNameAr: true, specialty: true, isActive: true } }) : [];
   const doctorOf = new Map(doctors.map((x) => [x.id, x]));
   const staffIds = audience === 'staff' ? [...new Set(rows.flatMap((r) => (r.recordedByType === 'STAFF' && r.recordedById ? [r.recordedById] : [])))] : [];
   const staff = staffIds.length ? await db.user.findMany({ where: { id: { in: staffIds } }, select: { id: true, fullNameAr: true } }) : [];
@@ -188,7 +196,7 @@ export async function consentView(db: TenantClient, patientId: string, audience:
         type, ...CONSENT_TEXT[type], state, currentVersion: version,
         // agreed to an older policy or wording: worth asking again
         outdated: state === 'GRANTED' && version !== null && r!.policyVersion !== version,
-        last: r ? { granted: r.granted, at: r.at, version: r.policyVersion, by: by(r) } : null,
+        last: r ? { granted: r.granted, withdrawn: withdrew.has(r.id), at: r.at, version: r.policyVersion, by: by(r) } : null,
       };
     }),
     doctors: [...latest.values()]
@@ -196,14 +204,14 @@ export async function consentView(db: TenantClient, patientId: string, audience:
       .map((r) => {
         const doc = doctorOf.get(r.doctorId!);
         return {
-          doctor: { id: r.doctorId!, fullNameAr: doc?.fullNameAr ?? '', specialty: doc?.specialty ?? null, isActive: doc?.isActive ?? false },
+          doctor: { id: r.doctorId!, doctorNo: doc?.doctorNo ?? '', fullNameAr: doc?.fullNameAr ?? '', specialty: doc?.specialty ?? null, isActive: doc?.isActive ?? false },
           state: stateOf(r, now), at: r.at, expiresAt: r.expiresAt, expiresOn: expiresOn(r), by: by(r),
         };
       })
       .sort((a, b) => Number(b.state === 'GRANTED') - Number(a.state === 'GRANTED') || b.at.getTime() - a.at.getTime()),
     statements: { DOCTOR_ACCESS: CONSENT_TEXT.DOCTOR_ACCESS },
     history: rows.slice(0, audience === 'staff' ? 100 : 30).map((r) => ({
-      id: r.id, type: r.type, title: CONSENT_TEXT[r.type as ConsentKind]?.title ?? r.type, granted: r.granted, at: r.at, version: r.policyVersion,
+      id: r.id, type: r.type, title: CONSENT_TEXT[r.type as ConsentKind]?.title ?? r.type, granted: r.granted, withdrawn: withdrew.has(r.id), at: r.at, version: r.policyVersion,
       doctor: r.doctorId ? { id: r.doctorId, fullNameAr: doctorOf.get(r.doctorId)?.fullNameAr ?? '' } : null,
       expiresOn: expiresOn(r), by: by(r),
     })),
