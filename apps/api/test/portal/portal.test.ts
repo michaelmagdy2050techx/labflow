@@ -31,15 +31,23 @@ describe('online booking and the patient portal', () => {
   /** the whole sign-in: ask for a code, read it from the inbox, enter it */
   const signIn = async (email: string, lab: SeededLab = s) => {
     const c = visitor(lab);
-    // every test client shares one address: forget the per-address count (tested on its own below)
-    const keys = await t.redis.keys('rl:portal-*-ip:*');
-    if (keys.length) await t.redis.del(...keys);
+    // every test client shares one address, and some emails sign in many times: forget those counts here
+    // (both limits are tested on their own below)
+    const keys = [...(await t.redis.keys('rl:portal-*-ip:*')), `rl:portal-code:${lab.lab.id}:${email.toLowerCase()}`];
+    await t.redis.del(...keys);
     const r = await c.post('/api/v1/portal/auth/code', { email });
     expect(r.status).toBe(200);
     const mail = outbox(t).filter((m) => m.to === email.toLowerCase()).at(-1)!;
     const v = await c.post('/api/v1/portal/auth/verify', { email, verificationId: r.body.verificationId, code: codeIn(mail.text) });
     expect(v.status).toBe(200);
-    return { c, me: v.body as { email: string; people: { id: string; fullNameAr: string; relation: string }[] } };
+    return { c, me: v.body as { email: string; people: { id: string; fullNameAr: string; relation: string }[]; waitingForLab: boolean } };
+  };
+  type LinkRequest = { id: string; status: string; reason: string | null; account: { email: string; people: { id: string }[] }; patient: { id: string } };
+  const requestsOf = async (email: string, status = 'PENDING', lab: SeededLab = s) =>
+    ((await lab.owner.get(`/api/v1/portal-links?status=${status}`)).body.items as LinkRequest[]).filter((r) => r.account.email === email.toLowerCase());
+  /** staff approve every waiting request of the account with this email */
+  const approve = async (email: string, relation = 'SELF') => {
+    for (const r of await requestsOf(email)) expect((await s.owner.post(`/api/v1/portal-links/${r.id}/approve`, { relation })).status).toBe(200);
   };
   const addSelf = async (c: HostClient, name = 'منى حسن علي') => {
     const r = await c.post('/api/v1/portal/people', { fullNameAr: name, relation: 'SELF', sex: 'FEMALE', birthDate: '1990-05-01' });
@@ -136,9 +144,9 @@ describe('online booking and the patient portal', () => {
     expect(c.cookies.get('lf_pt')).toBeTruthy();
     expect((await c.post('/api/v1/portal/auth/verify', { email: 'once@example.com', verificationId: r.body.verificationId, code })).body.error.code).toBe('OTP_INVALID');
 
-    // the lab's existing record with the same email is linked as the patient themself
+    // the lab's existing record with the same email waits for the lab: the patient sees a flag, not the record
     const { me } = await signIn('karim.known@EXAMPLE.com');
-    expect(me.people).toEqual([expect.objectContaining({ id: known, relation: 'SELF', fullNameAr: 'كريم سمير' })]);
+    expect(me).toMatchObject({ people: [], waitingForLab: true });
 
     // sign out ends the session on the server
     expect((await c.get('/api/v1/portal/me')).status).toBe(200);
@@ -169,7 +177,75 @@ describe('online booking and the patient portal', () => {
     expect(forged.body.error.code).toMatch(/^CSRF/);
     // the same email at another lab is another account with nothing linked
     const there = await signIn('karim.known@example.com', other);
-    expect(there.me.people).toEqual([]);
+    expect(there.me).toMatchObject({ people: [], waitingForLab: false });
+  });
+
+  it("links the lab's records to an account only after staff approve, and can take them back", async () => {
+    // waiting: the account holds nothing of the record, whatever it asks for
+    const { c } = await signIn('karim.known@example.com');
+    expect((await c.get('/api/v1/portal/me')).body).toMatchObject({ people: [], waitingForLab: true });
+    expect((await bookBranch(c, known)).body.error.code).toBe('PATIENT_INVALID');
+    expect((await c.get('/api/v1/portal/results')).body.items).toEqual([]);
+    expect((await c.get('/api/v1/portal/invoices')).body.items).toEqual([]);
+
+    // the plan, the staff permission and the lab boundary
+    expect((await bare.owner.get('/api/v1/portal-links')).body.error.code).toBe('FEATURE_NOT_IN_PLAN');
+    expect((await tech.get('/api/v1/portal-links')).body.error.code).toBe('PERMISSION_DENIED');
+    const [req] = await requestsOf('karim.known@example.com');
+    expect(req).toMatchObject({
+      status: 'PENDING', account: { email: 'karim.known@example.com', people: [] },
+      patient: { id: known, fullNameAr: 'كريم سمير', patientNo: expect.stringMatching(/^P-/), email: 'karim.known@example.com', phone: '+201055511122' },
+    });
+    expect((await s.owner.get('/api/v1/portal-links/summary')).body.pending).toBeGreaterThanOrEqual(1);
+    expect((await requestsOf('karim.known@example.com', 'PENDING', other)).length).toBe(0);
+    expect((await other.owner.post(`/api/v1/portal-links/${req!.id}/approve`, { relation: 'SELF' })).body.error.code).toBe('LINK_NOT_FOUND');
+
+    // approved as the account holder: the record shows and can be booked for
+    expect((await s.owner.post(`/api/v1/portal-links/${req!.id}/approve`, { relation: 'SELF' })).body).toEqual({ status: 'APPROVED' });
+    expect((await s.owner.post(`/api/v1/portal-links/${req!.id}/approve`, { relation: 'SELF' })).body.error.code).toBe('LINK_DONE');
+    expect((await c.get('/api/v1/portal/me')).body).toMatchObject({ people: [expect.objectContaining({ id: known, relation: 'SELF' })], waitingForLab: false });
+    await signIn('karim.known@example.com');
+    expect(await requestsOf('karim.known@example.com')).toEqual([]); // nothing asked again
+    const log = await t.platformDb.auditLog.findFirst({ where: { tenantId: s.lab.id, action: 'portal.link_approve', entityId: known } });
+    expect(log?.metadata).toMatchObject({ relation: 'SELF' });
+
+    // one email for a family: a request per record, one holder per account
+    const mom = (await s.owner.post('/api/v1/patients', { fullNameAr: 'ليلى فؤاد', sex: 'FEMALE', birthDate: '1980-03-03', phone: '01055511133', email: 'family.home@example.com' })).body.id;
+    const kid = (await s.owner.post('/api/v1/patients', { fullNameAr: 'يوسف أحمد', sex: 'MALE', birthDate: '2015-06-06', email: 'family.home@example.com' })).body.id;
+    const fam = await signIn('family.home@example.com');
+    expect(fam.me).toMatchObject({ people: [], waitingForLab: true });
+    const reqs = await requestsOf('family.home@example.com');
+    const momReq = reqs.find((r) => r.patient.id === mom)!;
+    const kidReq = reqs.find((r) => r.patient.id === kid)!;
+    expect((await s.owner.post(`/api/v1/portal-links/${momReq.id}/approve`, { relation: 'SELF' })).status).toBe(200);
+    expect((await s.owner.post(`/api/v1/portal-links/${kidReq.id}/approve`, { relation: 'SELF' })).body.error.code).toBe('SELF_EXISTS');
+    expect((await s.owner.post(`/api/v1/portal-links/${kidReq.id}/approve`, { relation: 'GUARDIAN' })).status).toBe(400);
+    expect((await s.owner.post(`/api/v1/portal-links/${kidReq.id}/approve`, { relation: 'CHILD' })).status).toBe(200);
+    const people = (await fam.c.get('/api/v1/portal/me')).body.people.map((x: { id: string; relation: string }) => [x.id, x.relation]);
+    expect(people).toEqual([[mom, 'SELF'], [kid, 'CHILD']]);
+    expect((await requestsOf('family.home@example.com', 'APPROVED'))[0]!.account.people.length).toBe(2);
+
+    // unlinking takes the record back at once, and a new sign-in does not ask for it again
+    expect((await s.owner.post(`/api/v1/portal-links/${kidReq.id}/reject`, { reason: 'الأب طلب فصل حساب ابنه' })).body).toEqual({ status: 'REJECTED' });
+    expect((await fam.c.get('/api/v1/portal/me')).body.people.map((x: { id: string }) => x.id)).toEqual([mom]);
+    expect((await bookBranch(fam.c, kid)).body.error.code).toBe('PATIENT_INVALID');
+    const again = await signIn('family.home@example.com');
+    expect(again.me.waitingForLab).toBe(false);
+    expect(JSON.stringify(again.me)).not.toContain('فصل حساب');
+    expect((await requestsOf('family.home@example.com', 'REJECTED'))[0]).toMatchObject({ id: kidReq.id, reason: 'الأب طلب فصل حساب ابنه', decidedBy: expect.any(String) });
+    expect(await t.platformDb.auditLog.count({ where: { tenantId: s.lab.id, action: 'portal.unlink', entityId: kid } })).toBe(1);
+    // and staff can change their mind
+    expect((await s.owner.post(`/api/v1/portal-links/${kidReq.id}/approve`, { relation: 'CHILD' })).status).toBe(200);
+    expect((await fam.c.get('/api/v1/portal/me')).body.people.map((x: { id: string }) => x.id)).toEqual([mom, kid]);
+
+    // a record the desk filed under someone else's email stays out
+    const typo = (await s.owner.post('/api/v1/patients', { fullNameAr: 'سامي رمزي', sex: 'MALE', birthDate: '1970-01-01', email: 'typo.mail@example.com' })).body.id;
+    const wrong = await signIn('typo.mail@example.com');
+    const [typoReq] = await requestsOf('typo.mail@example.com');
+    expect(typoReq!.patient.id).toBe(typo);
+    expect((await s.owner.post(`/api/v1/portal-links/${typoReq!.id}/reject`, {})).body).toEqual({ status: 'REJECTED' });
+    expect((await s.owner.post(`/api/v1/portal-links/${typoReq!.id}/reject`, {})).body.error.code).toBe('LINK_DONE');
+    expect((await wrong.c.get('/api/v1/portal/me')).body).toMatchObject({ people: [], waitingForLab: false });
   });
 
   it('books online for self or family, re-prices on the server, and staff confirm it', async () => {
@@ -266,10 +342,11 @@ describe('online booking and the patient portal', () => {
   });
 
   it("shows released results of the account's people only", async () => {
-    const { c, me } = await signIn('karim.known@example.com');
+    await approve('karim.known@example.com');
+    const { c } = await signIn('karim.known@example.com');
     expect((await c.get('/api/v1/portal/results')).body.items).toEqual([]);
     const reception = (await staffWith(t, s, { roleKeys: ['RECEPTION'], branchIds: [s.branchA] })).c;
-    const o = (await s.owner.post('/api/v1/orders', { patientId: me.people[0]!.id, branchId: s.branchA, items: [{ testId: glu }] })).body.id as string;
+    const o = (await s.owner.post('/api/v1/orders', { patientId: known, branchId: s.branchA, items: [{ testId: glu }] })).body.id as string;
     const [sp] = (await reception.post(`/api/v1/orders/${o}/specimens/generate`)).body.specimens;
     await reception.post(`/api/v1/specimens/${sp.id}/collect`);
     await tech.post('/api/v1/specimens/receive', { barcode: sp.barcode, branchId: s.branchA });
@@ -289,5 +366,57 @@ describe('online booking and the patient portal', () => {
 
     const stranger = await signIn('stranger@example.com');
     expect((await stranger.c.get(`/api/v1/portal/results/${o}`)).body.error.code).toBe('REPORT_NOT_FOUND');
+  });
+
+  it("shows the bills of the account's people, with payments and refunds and nothing internal", async () => {
+    const reception = (await staffWith(t, s, { roleKeys: ['RECEPTION'], branchIds: [s.branchA] })).c;
+    const accountant = (await staffWith(t, s, { roleKeys: ['ACCOUNTANT'] })).c;
+    const hala = (await s.owner.post('/api/v1/patients', { fullNameAr: 'هالة منير', sex: 'FEMALE', birthDate: '1992-02-02', phone: '01055511144', email: 'hala.bills@example.com' })).body.id;
+    const o = (await reception.post('/api/v1/orders', { patientId: hala, branchId: s.branchA, items: [{ testId: cbc }, { testId: glu }] })).body;
+    const paid = (await reception.post(`/api/v1/invoices/${o.invoice.id}/payments`, { method: 'CARD', amount: '120', reference: 'POS-7788' })).body;
+    expect(paid.order.invoice).toMatchObject({ status: 'PARTIALLY_PAID', total: '190.00' }); // CBC is 140 at this branch
+
+    // nothing before the lab approves the link
+    const { c } = await signIn('hala.bills@example.com');
+    expect((await c.get('/api/v1/portal/invoices')).body).toEqual({ items: [], outstanding: [] });
+    expect((await c.get(`/api/v1/portal/invoices/${o.invoice.id}`)).body.error.code).toBe('INVOICE_NOT_FOUND');
+    await approve('hala.bills@example.com');
+
+    const list = (await c.get('/api/v1/portal/invoices')).body;
+    expect(list.items).toEqual([
+      expect.objectContaining({ id: o.invoice.id, status: 'PARTIALLY_PAID', total: '190.00', amountPaid: '120.00', balanceDue: '70.00', orderNo: o.orderNo, patient: { id: hala, fullNameAr: 'هالة منير' } }),
+    ]);
+    expect(list.outstanding).toEqual([{ currency: o.currency, amount: '70.00' }]);
+    const bill = (await c.get(`/api/v1/portal/invoices/${o.invoice.id}`)).body;
+    expect(bill).toMatchObject({
+      invoiceNo: o.invoice.invoiceNo, status: 'PARTIALLY_PAID', currency: o.currency, subtotal: '190.00', discountTotal: '0.00', total: '190.00', amountPaid: '120.00', balanceDue: '70.00',
+      lab: { nameAr: expect.any(String) }, branch: { nameAr: expect.any(String) }, patient: { fullNameAr: 'هالة منير' },
+      order: { id: o.id, orderNo: o.orderNo, resultReady: false },
+      lines: [
+        { description: 'صورة دم', quantity: '1', unitPrice: '140.00', discount: '0.00', lineTotal: '140.00' },
+        { description: 'سكر صائم', quantity: '1', unitPrice: '50.00', discount: '0.00', lineTotal: '50.00' },
+      ],
+      payments: [{ paymentNo: paid.payment.paymentNo, method: 'CARD', amount: '120.00', paidAt: expect.any(String) }],
+      refunds: [],
+    });
+    expect(await t.platformDb.auditLog.count({ where: { tenantId: s.lab.id, action: 'invoice.view', entityId: o.invoice.id } })).toBe(1);
+
+    // cancelled with part of the money back: the patient sees both, never the lab's reasons or who did it
+    await s.owner.post(`/api/v1/orders/${o.id}/cancel`, { reason: 'خطأ في التسجيل' });
+    const pid = (await reception.get(`/api/v1/orders/${o.id}`)).body.invoice.payments[0].id;
+    const refund = (await reception.post(`/api/v1/payments/${pid}/refunds`, { amount: '70', reason: 'سبب داخلي للاسترداد' })).body.refund.id;
+    expect((await accountant.post(`/api/v1/refunds/${refund}/approve`)).body).toEqual({ status: 'PROCESSED' });
+    const after = (await c.get(`/api/v1/portal/invoices/${o.invoice.id}`)).body;
+    expect(after).toMatchObject({ status: 'VOID', amountPaid: '50.00', balanceDue: '0.00', voidedAt: expect.any(String), refunds: [{ paymentNo: paid.payment.paymentNo, amount: '70.00', processedAt: expect.any(String) }] });
+    expect(after.payments).toEqual([expect.objectContaining({ amount: '120.00' })]);
+    const text = JSON.stringify(after);
+    for (const secret of ['خطأ في التسجيل', 'سبب داخلي', 'POS-7788', 'receivedBy', 'requestedBy', 'approvedBy', 'voidReason', 'providerRef', 'createdBy']) expect(text).not.toContain(secret);
+    expect((await c.get('/api/v1/portal/invoices')).body.outstanding).toEqual([]);
+
+    // another account never sees it
+    const stranger = await signIn('stranger.bills@example.com');
+    expect((await stranger.c.get('/api/v1/portal/invoices')).body.items).toEqual([]);
+    expect((await stranger.c.get(`/api/v1/portal/invoices/${o.invoice.id}`)).body.error.code).toBe('INVOICE_NOT_FOUND');
+    expect((await visitor().get(`/api/v1/portal/invoices/${o.invoice.id}`)).body.error.code).toBe('PATIENT_SIGNED_OUT');
   });
 });

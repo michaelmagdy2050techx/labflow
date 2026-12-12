@@ -27,12 +27,12 @@ import { onlineSettings } from '../booking/online-settings.js';
 import { TenantRoute } from '../tenancy/surface.js';
 import { RequestContextStore } from '../tenancy/tenant-context.js';
 import { CurrentPatient, PatientGuard, PatientSessions, type PatientPrincipal } from './patient-session.js';
+import { linkedIds, MAX_PEOPLE, profile, Relation, requestKnownRecords } from './people.js';
 import { Items, placeOf, quoteFor } from './place.js';
 import { assertBookableDate, LEAD_MINUTES } from './public-booking.controller.js';
 
 const CODE_TTL_MS = 10 * 60_000;
 const MAX_ATTEMPTS = 5;
-const MAX_PEOPLE = 10;
 
 const Email = z.email('اكتب إيميل صحيح').max(200).transform((v) => v.trim().toLowerCase());
 const CodeBody = z.object({ email: Email }).strict();
@@ -40,7 +40,7 @@ const VerifyBody = z.object({ email: Email, verificationId: z.uuid(), code: z.st
 const PersonBody = z
   .object({
     fullNameAr: z.string().trim().min(3, 'اكتب الاسم بالكامل').max(120),
-    relation: z.enum(['SELF', 'SPOUSE', 'CHILD', 'PARENT', 'SIBLING', 'OTHER']),
+    relation: Relation,
     sex: z.enum(['MALE', 'FEMALE']),
     birthDate: day,
     phone: Phone.optional(),
@@ -82,7 +82,7 @@ type BookingRow = Prisma.AppointmentGetPayload<{ select: typeof bookingSelect }>
 /**
  * The patient portal on the lab's host. Sign-in is a 6-digit code sent to the patient's email (no SMS
  * provider is connected). A signed-in account sees and books for the people linked to it: records the lab
- * already has with the same email, and people the account adds itself. It never sees anyone else.
+ * holds under the same email once staff approve them, and people the account adds itself. It never sees anyone else.
  */
 @Public()
 @ApiTags('patient-portal')
@@ -162,8 +162,8 @@ export class PortalController {
       const account = await db.patientAccount.findFirstOrThrow({ where: { email: b.email }, select: { id: true, anonymizedAt: true } });
       if (account.anonymizedAt) throw codeInvalid();
       await db.patientAccount.update({ where: { id: account.id }, data: { lastLoginAt: new Date() } });
-      const linked = await linkKnownRecords(db, tenantId, account.id, b.email);
-      await this.audit.record(tenantId, { actorType: 'PATIENT', actorId: account.id, action: 'portal.sign_in', entityType: 'PatientAccount', entityId: account.id, metadata: { linked }, meta }, db);
+      const requested = await requestKnownRecords(db, tenantId, account.id, b.email);
+      await this.audit.record(tenantId, { actorType: 'PATIENT', actorId: account.id, action: 'portal.sign_in', entityType: 'PatientAccount', entityId: account.id, metadata: { requested }, meta }, db);
       return account.id;
     });
     const s = await this.sessions.create(tenantId, accountId, meta);
@@ -350,41 +350,5 @@ function bookingOut({ scheduledStart, scheduledEnd, quotedTotal, homeVisit, requ
     quotedTotal: quotedTotal ? money(quotedTotal.toString()) : null,
     homeVisit: homeVisit && { ...homeVisit, travelFee: money(homeVisit.travelFee.toString()) },
     canChange: open && changeable(scheduledStart, noticeHours) && (!homeVisit || ['REQUESTED', 'ASSIGNED', 'ACCEPTED'].includes(homeVisit.status)),
-  };
-}
-
-async function linkedIds(db: TenantClient, accountId: string): Promise<string[]> {
-  const rows = await db.familyLink.findMany({ where: { accountId, isActive: true, patient: { isActive: true, anonymizedAt: null } }, select: { patientId: true } });
-  return rows.map((r) => r.patientId);
-}
-
-/**
- * Links the lab's existing records that carry this email to the account, now that the patient proved they
- * read that inbox (the same proof the result link asks for). One record becomes SELF; several (a family
- * registered under one email) are linked as OTHER. Records the account unlinked stay unlinked.
- */
-async function linkKnownRecords(db: TenantClient, tenantId: string, accountId: string, email: string): Promise<number> {
-  // lower(email) is indexed; the tenant condition repeats what row-level security already enforces
-  const found = await db.$queryRaw<{ id: string }[]>`
-    SELECT "id" FROM "Patient"
-    WHERE "tenantId" = ${tenantId}::uuid AND lower("email") = ${email} AND "isActive" AND "anonymizedAt" IS NULL`;
-  if (!found.length) return 0;
-  const existing = await db.familyLink.findMany({ where: { accountId }, select: { patientId: true, relation: true } });
-  const fresh = found.filter((f) => !existing.some((e) => e.patientId === f.id));
-  if (!fresh.length) return 0;
-  const self = found.length === 1 && !existing.some((e) => e.relation === 'SELF');
-  await db.familyLink.createMany({ data: fresh.map((f) => ({ tenantId, accountId, patientId: f.id, relation: self ? ('SELF' as const) : ('OTHER' as const) })), skipDuplicates: true });
-  return fresh.length;
-}
-
-async function profile(db: TenantClient, accountId: string, email: string) {
-  const links = await db.familyLink.findMany({
-    where: { accountId, isActive: true, patient: { isActive: true, anonymizedAt: null } },
-    orderBy: { createdAt: 'asc' },
-    select: { relation: true, patient: { select: { id: true, fullNameAr: true, sex: true, birthDate: true, phone: true, addressText: true } } },
-  });
-  return {
-    email,
-    people: links.map(({ relation, patient: x }) => ({ ...x, birthDate: x.birthDate?.toISOString().slice(0, 10) ?? null, relation })),
   };
 }

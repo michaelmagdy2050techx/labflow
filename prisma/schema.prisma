@@ -180,6 +180,12 @@ enum FamilyRelation {
   OTHER
 }
 
+enum PortalLinkStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
 enum ConsentType {
   DATA_PROCESSING
   MARKETING_MESSAGES
@@ -671,6 +677,7 @@ model Tenant {
   userBranches               UserBranch[]
   apiKeys                    ApiKey[]
   patientAccounts            PatientAccount[]
+  portalLinkRequests         PortalLinkRequest[]
   patients                   Patient[]
   familyLinks                FamilyLink[]
   patientMedicalProfiles     PatientMedicalProfile[]
@@ -1118,6 +1125,7 @@ model User {
   purchaseOrdersCancelled PurchaseOrder[]      @relation("PurchaseOrderCancelledBy")
   refundsRequested        Refund[]             @relation("RefundRequestedBy")
   refundsApproved         Refund[]             @relation("RefundApprovedBy")
+  portalLinkDecisions     PortalLinkRequest[]  @relation("PortalLinkDecidedBy")
   employee                Employee?
   userRoles               UserRole[]
   userBranches            UserBranch[]
@@ -1257,6 +1265,7 @@ model PatientAccount {
   patientConsents     PatientConsent[]
   dataSubjectRequests DataSubjectRequest[]
   appointments        Appointment[]
+  portalLinkRequests  PortalLinkRequest[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, phone])
@@ -1295,6 +1304,7 @@ model Patient {
   specimens              Specimen[]
   results                Result[]
   invoices               Invoice[]
+  portalLinkRequests     PortalLinkRequest[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, patientNo])
@@ -1316,6 +1326,31 @@ model FamilyLink {
   patient Patient        @relation(fields: [tenantId, patientId], references: [tenantId, id], onDelete: Cascade)
 
   @@id([tenantId, accountId, patientId])
+}
+
+/// Asks the lab to attach a record it already holds to a portal account. Raised when someone signs in with an
+/// email that a record carries; nothing is attached until staff approve it. One row per account and record, so a
+/// rejected or unlinked record is not asked for again on the next sign-in.
+model PortalLinkRequest {
+  id          String           @id @default(uuid(7)) @db.Uuid
+  tenantId    String           @db.Uuid
+  accountId   String           @db.Uuid
+  patientId   String           @db.Uuid
+  status      PortalLinkStatus @default(PENDING)
+  relation    FamilyRelation? // chosen by staff on approval
+  decidedById String?          @db.Uuid
+  decidedAt   DateTime?
+  reason      String? // staff note on rejection or unlinking; never shown to the patient
+  createdAt   DateTime         @default(now())
+
+  tenant    Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  account   PatientAccount @relation(fields: [tenantId, accountId], references: [tenantId, id], onDelete: Cascade)
+  patient   Patient        @relation(fields: [tenantId, patientId], references: [tenantId, id], onDelete: Cascade)
+  decidedBy User?          @relation("PortalLinkDecidedBy", fields: [tenantId, decidedById], references: [tenantId, id], onDelete: Restrict)
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, accountId, patientId])
+  @@index([tenantId, status, createdAt])
 }
 
 model PatientMedicalProfile {

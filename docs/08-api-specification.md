@@ -174,19 +174,31 @@ Legend for the **Auth** column: `public` (tenant host, no login) · `patient` ·
 | GET/POST/PATCH | `/instruments` · `/{id}` · `/{id}/mappings` [F:instrument_integration] | staff:lab.instruments |
 | POST | `/instrument-gateway/results` (ASTM/HL7/CSV payload) | key:instrument.results |
 
-## 10. Patient portal (patient token)
+## 10. Patient portal (patient session)
 
-| Method | Path |
-| --- | --- |
-| GET/PATCH | `/me/patient` (account, locale) · GET `/me/family` · POST/PATCH/DELETE `/me/family/{patientId}` |
-| GET | `/me/appointments` · `/me/appointments/{id}` · POST `/me/appointments/{id}/reschedule` · `/cancel` |
-| GET | `/me/home-visits/{id}` (status + collector location while EN_ROUTE) |
-| GET | `/me/results?patientId=` · `/me/results/{id}` · `/me/reports/{id}/pdf` · POST `/me/reports/{id}/send` |
-| GET | `/me/trends?patientId=&testId=` (per test and unit) |
-| GET | `/me/invoices` · `/me/invoices/{id}` · POST `/me/invoices/{id}/pay` |
-| GET/PUT | `/me/consents` · POST `/me/doctor-access` (grant) · DELETE `/me/doctor-access/{id}` (revoke) |
-| GET | `/me/data-export` · POST `/me/erasure-request` |
-| GET/PATCH | `/me/notifications` · POST `/me/push-devices` |
+Built so far on the lab's host, behind `module.online_booking`. The session is the httpOnly cookie `lf_pt`
+(path `/api/v1/portal`), started by a 6-digit code sent to the patient's email; writes need `x-csrf-token`.
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| POST | `/portal/auth/code` · `/portal/auth/verify` · `/portal/auth/logout` | Same answer for known and unknown emails; 5 tries per code; per-email and per-IP limits |
+| GET | `/portal/me` | People linked to the account; `waitingForLab` when the lab still has to confirm records under this email |
+| POST | `/portal/people` | Adds a new record for the patient or a family member (never claims an existing record) |
+| GET/POST | `/portal/bookings` · POST `/portal/bookings/{id}/reschedule` · `/portal/bookings/{id}/cancel` | Re-priced on the server; the lab's notice and open-booking rules apply |
+| GET | `/portal/results` · `/portal/results/{orderId}` | Released, non-revoked reports of linked people; each view is audited |
+| GET | `/portal/invoices` · `/portal/invoices/{id}` | Read-only bills: lines, payments that took money, processed refunds, what is still owed. No staff names, card references or the lab's reasons |
+
+Records the lab already holds under the account's email are **not** linked at sign-in. Sign-in files one request per
+record, and the record stays hidden from the account until staff approve it:
+
+| Method | Path | Auth |
+| --- | --- | --- |
+| GET | `/portal-links?status=PENDING\|APPROVED\|REJECTED` · `/portal-links/summary` | staff:patients.update |
+| POST | `/portal-links/{id}/approve` (relation to the account holder) · `/portal-links/{id}/reject` (also unlinks an approved record) | staff:patients.update |
+
+Planned, not built yet: removing family members, home-visit tracking, trends, report PDF download, online payment
+(`/invoices/{id}/pay`, needs a payment gateway account), consents, doctor access, data export and erasure, notification
+settings and push devices.
 
 ## 11. Doctor portal (doctor token)
 

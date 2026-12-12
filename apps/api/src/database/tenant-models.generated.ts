@@ -45,6 +45,7 @@ export const TENANT_MODELS = new Set<string>([
   'PatientMedicalProfile',
   'PatientNote',
   'Payment',
+  'PortalLinkRequest',
   'PriceHistory',
   'PurchaseOrder',
   'PurchaseOrderLine',
