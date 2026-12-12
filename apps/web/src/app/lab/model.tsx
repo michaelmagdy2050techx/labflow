@@ -1363,3 +1363,40 @@ export function discountTermsText(d: DiscountTerms, cur: string): string {
     .filter(Boolean)
     .join("، ");
 }
+
+// ---- catalog import (CSV)
+
+export type ImportAction = "CREATE" | "UPDATE" | "UNCHANGED" | "ERROR";
+export interface ImportChange {
+  field: string;
+  label: string;
+  from: string | null;
+  to: string | null;
+}
+export interface ImportRow {
+  line: number;
+  kind: "TEST" | "PACKAGE";
+  code: string;
+  name: string | null;
+  action: ImportAction;
+  changes: ImportChange[];
+  errors: string[];
+  warnings: string[];
+}
+export interface ImportPlan {
+  fileName: string | null;
+  encoding: "utf-8" | "utf-16le" | "windows-1256";
+  delimiter: "," | ";" | "\t";
+  columns: { header: string; label: string | null }[];
+  ignored: string[];
+  summary: { rows: number; create: number; update: number; unchanged: number; errors: number; priceChanges: number };
+  rows: ImportRow[];
+  needsReason: boolean;
+  fingerprint: string;
+}
+export interface ImportResult {
+  created: number;
+  updated: number;
+  unchanged: number;
+  priceChanges: number;
+}

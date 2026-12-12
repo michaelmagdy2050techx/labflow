@@ -43,11 +43,18 @@ export default function Tests() {
             الدليل بيبدأ فاضي: كل معمل بيدخل تحاليله وأسعاره وقيمه المرجعية بنفسه، ومفيش قيم مرجعية بتتستخدم قبل ما تتعتمد.
           </p>
         </div>
-        {canAdd && (
-          <Button tone="primary" onClick={() => setAdding(true)}>
-            إضافة تحليل
-          </Button>
-        )}
+        <div className="flex flex-wrap gap-2">
+          {can(c.access, "catalog.update") && (
+            <Link href="/catalog/import" className="inline-flex items-center rounded-md border border-line bg-paper px-3.5 py-2 text-sm font-medium hover:bg-bench">
+              استيراد من ملف
+            </Link>
+          )}
+          {canAdd && (
+            <Button tone="primary" onClick={() => setAdding(true)}>
+              إضافة تحليل
+            </Button>
+          )}
+        </div>
       </div>
 
       <div className="mb-3 grid gap-2 sm:grid-cols-[1fr_12rem_10rem]">
@@ -85,7 +92,11 @@ export default function Tests() {
                     <Link href="/catalog/setup" className="text-cobalt-ink hover:underline">
                       الإعدادات
                     </Link>
-                    ، وبعدين ضيف التحاليل.
+                    ، وبعدين ضيف التحاليل واحد واحد أو{" "}
+                    <Link href="/catalog/import" className="text-cobalt-ink hover:underline">
+                      ارفعها من ملف
+                    </Link>
+                    .
                   </>
                 )}
               </p>
@@ -130,10 +141,12 @@ export default function Tests() {
                     <td className="px-4 py-3 text-ink-2">
                       {resultTypeLabel[t.resultType]}
                       {t.defaultUnit && (
-                        <span className="text-xs text-ink-3" dir="ltr">
+                        <>
                           {" "}
-                          {t.defaultUnit}
-                        </span>
+                          <bdi dir="ltr" className="text-xs text-ink-3">
+                            {t.defaultUnit}
+                          </bdi>
+                        </>
                       )}
                       <p className="text-xs text-ink-3">خلال {t.turnaroundHours} ساعة</p>
                     </td>

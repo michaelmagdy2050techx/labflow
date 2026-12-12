@@ -13,7 +13,7 @@ const tabs = [
 
 export default function CatalogLayout({ children }: { children: ReactNode }) {
   const path = usePathname().replace(/^\/lab(?=\/|$)/, "");
-  const active = (href: string) => (href === "/catalog" ? path === "/catalog" || path.startsWith("/catalog/tests") : path.startsWith(href));
+  const active = (href: string) => (href === "/catalog" ? path === "/catalog" || path.startsWith("/catalog/tests") || path.startsWith("/catalog/import") : path.startsWith(href));
   return (
     <div className="mx-auto max-w-6xl">
       <nav aria-label="أقسام دليل التحاليل" className="mb-4 flex gap-1 overflow-x-auto border-b border-line">
