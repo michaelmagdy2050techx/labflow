@@ -4,9 +4,10 @@ import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { useState } from "react";
 import { Dialog } from "@/components/dialog";
+import { Money } from "@/components/lab";
 import { Button, Notice, Panel, Select } from "@/components/ui";
 import { errorText, labApi, useLab, useLabMutation } from "../../context";
-import { type Appointment, type AppointmentDay, appointmentStatusLabel, type AppointmentStatus, appointmentTone, can, Tag, visitStatusLabel, visitTone } from "../../model";
+import { type Appointment, type AppointmentDay, appointmentStatusLabel, type AppointmentStatus, appointmentTone, can, currencyLabel, Tag, visitStatusLabel, visitTone } from "../../model";
 import { BookForm, clock, CONFIGURE, CREATE, DayNav, DISPATCH, HOME, MANAGE, MoveForm, ReasonForm, todayIn, VIEW } from "./booking";
 
 const chips: { key: AppointmentStatus | ""; label: string }[] = [
@@ -177,7 +178,23 @@ function Row({ a, today, busy, onStep, onDialog }: { a: Appointment; today: stri
             </>
           )}
           {a.source === "PHONE" && " ، بالتليفون"}
+          {a.source === "ONLINE" && (
+            <span className="ms-1 rounded-full bg-cobalt-wash px-2 py-0.5 text-cobalt-ink" data-testid="online-badge">
+              حجز أونلاين
+            </span>
+          )}
         </p>
+        {a.requestedItems && a.requestedItems.length > 0 && (
+          <p className="text-sm text-ink-2">
+            طالب: {a.requestedItems.map((x) => x.nameAr).join("، ")}
+            {a.quotedTotal && (
+              <>
+                {" ، اتعرض عليه "}
+                <Money amount={a.quotedTotal} currency={currencyLabel(c.lab.currency)} />
+              </>
+            )}
+          </p>
+        )}
         {hv && (
           <p className="text-sm text-ink-2">
             {hv.zone.nameAr}: {hv.addressText}

@@ -62,7 +62,97 @@ export default function BookingSettingsPage() {
           <Closures branchId={branchId} data={hours.data} />
         </>
       )}
+      {c.modules.includes("module.online_booking") && <Online />}
     </div>
+  );
+}
+
+interface OnlineSettings {
+  autoConfirm: boolean;
+  changeNoticeHours: number;
+  maxDaysAhead: number;
+  maxOpenPerAccount: number;
+  noteAr: string | null;
+}
+
+/** The lab's rules for bookings patients make on the site, and the link to share with them. */
+function Online() {
+  const q = useQuery({ queryKey: ["online-settings"], queryFn: () => labApi.get<OnlineSettings>("/v1/booking/online-settings") });
+  const [link, setLink] = useState("");
+  useEffect(() => setLink(`${window.location.origin}/book`), []);
+  return (
+    <Panel title="الحجز أونلاين">
+      <div className="space-y-4 p-4">
+        <div>
+          <p className="text-sm text-ink-2">ابعت الرابط ده للمرضى أو حطه على صفحتك. بيحجزوا بإيميلهم ويشوفوا حجوزاتهم ونتايجهم من نفس الرابط.</p>
+          <p className="mt-1 font-mono text-sm" dir="ltr" data-testid="online-link">
+            {link}
+          </p>
+        </div>
+        {q.isPending ? (
+          <p className="text-sm text-ink-3">جاري التحميل…</p>
+        ) : q.isError ? (
+          <Notice>{errorText(q.error)}</Notice>
+        ) : (
+          <OnlineForm initial={q.data} />
+        )}
+      </div>
+    </Panel>
+  );
+}
+
+function OnlineForm({ initial }: { initial: OnlineSettings }) {
+  const [f, setF] = useState({ ...initial, changeNoticeHours: String(initial.changeNoticeHours), maxDaysAhead: String(initial.maxDaysAhead), maxOpenPerAccount: String(initial.maxOpenPerAccount), noteAr: initial.noteAr ?? "" });
+  const [saved, setSaved] = useState(false);
+  const save = useLabMutation(
+    () =>
+      labApi.put("/v1/booking/online-settings", {
+        autoConfirm: f.autoConfirm,
+        changeNoticeHours: Number(f.changeNoticeHours),
+        maxDaysAhead: Number(f.maxDaysAhead),
+        maxOpenPerAccount: Number(f.maxOpenPerAccount),
+        noteAr: f.noteAr.trim() || null,
+      }),
+    () => setSaved(true),
+  );
+  const whole = (v: string) => /^\d{1,3}$/.test(v);
+  return (
+    <form
+      noValidate
+      className="space-y-3"
+      onSubmit={(e) => {
+        e.preventDefault();
+        setSaved(false);
+        save.mutate(undefined);
+      }}
+    >
+      <label className="flex items-start gap-2 text-sm">
+        <input type="checkbox" className="mt-1" checked={f.autoConfirm} onChange={(e) => setF({ ...f, autoConfirm: e.target.checked })} />
+        <span>
+          أكّد الحجز أونلاين على طول
+          <span className="block text-xs text-ink-3">لو مش متعلّم، الحجز بيوصل &quot;مستني تأكيد&quot; ويتأكد من صفحة المواعيد.</span>
+        </span>
+      </label>
+      <div className="grid gap-3 sm:grid-cols-3">
+        <Field label="التغيير والإلغاء لحد (ساعات قبل الميعاد)">
+          <Input inputMode="numeric" value={f.changeNoticeHours} onChange={(e) => setF({ ...f, changeNoticeHours: e.target.value })} />
+        </Field>
+        <Field label="أقصى أيام قدام للحجز">
+          <Input inputMode="numeric" value={f.maxDaysAhead} onChange={(e) => setF({ ...f, maxDaysAhead: e.target.value })} />
+        </Field>
+        <Field label="أقصى حجوزات مفتوحة للحساب">
+          <Input inputMode="numeric" value={f.maxOpenPerAccount} onChange={(e) => setF({ ...f, maxOpenPerAccount: e.target.value })} />
+        </Field>
+      </div>
+      <Field label="ملاحظة تظهر للمريض قبل ما يحجز (اختياري)" hint="مثلًا طريقة الدفع أو حاجة يجيبها معاه.">
+        <Input value={f.noteAr} maxLength={500} onChange={(e) => setF({ ...f, noteAr: e.target.value })} />
+      </Field>
+      {save.isError && <Notice>{errorText(save.error)}</Notice>}
+      {saved && <Notice tone="ok">اتحفظ.</Notice>}
+      <Button tone="primary" type="submit" busy={save.isPending} disabled={![f.changeNoticeHours, f.maxDaysAhead, f.maxOpenPerAccount].every(whole)}>
+        احفظ إعدادات الحجز أونلاين
+      </Button>
+    </form>
   );
 }
 

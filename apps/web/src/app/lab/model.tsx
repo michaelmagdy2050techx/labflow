@@ -1048,6 +1048,9 @@ export interface Appointment {
   cancelReason: string | null;
   checkedInAt: string | null;
   branchId: string;
+  /** what the patient chose when booking online, priced again when the order is registered */
+  requestedItems: { testId?: string; packageId?: string; nameAr: string; price?: string }[] | null;
+  quotedTotal: string | null;
   patient: { id: string; patientNo: string; fullNameAr: string; phone: string | null };
   branch: { id: string; nameAr: string };
   order: { id: string; orderNo: string; status: OrderStatus } | null;

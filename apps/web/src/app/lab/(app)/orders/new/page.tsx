@@ -38,6 +38,15 @@ function NewOrder() {
     if (!booking.data) return;
     setPatientId(booking.data.patient.id);
     setBranchId(booking.data.branchId);
+    // an online booking brings what the patient asked for; reception can still change it
+    const asked = booking.data.requestedItems ?? [];
+    if (asked.length) {
+      setItems((cur) =>
+        cur.length
+          ? cur
+          : asked.map((x) => ({ kind: x.testId ? ("TEST" as const) : ("PACKAGE" as const), id: (x.testId ?? x.packageId)!, nameAr: x.nameAr, code: "", price: x.price ?? "0.00" })),
+      );
+    }
   }, [booking.data]);
   const [items, setItems] = useState<Item[]>([]);
   const [priority, setPriority] = useState<Priority>("ROUTINE");
