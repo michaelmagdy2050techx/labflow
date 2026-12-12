@@ -1,3 +1,4 @@
+import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createTestApp, type TestApp } from '../helpers/app.js';
 import { HostClient } from '../helpers/http.js';
@@ -31,7 +32,7 @@ describe('online booking and the patient portal', () => {
   const signIn = async (email: string, lab: SeededLab = s) => {
     const c = visitor(lab);
     // every test client shares one address: forget the per-address count (tested on its own below)
-    const keys = await t.redis.keys('rl:portal-code-ip:*');
+    const keys = await t.redis.keys('rl:portal-*-ip:*');
     if (keys.length) await t.redis.del(...keys);
     const r = await c.post('/api/v1/portal/auth/code', { email });
     expect(r.status).toBe(200);
@@ -158,6 +159,14 @@ describe('online booking and the patient portal', () => {
     const stolen = visitor(other);
     stolen.cookies.set('lf_pt', c.cookies.get('lf_pt')!);
     expect((await stolen.get('/api/v1/portal/me')).body.error.code).toBe('PATIENT_SIGNED_OUT');
+    // the session rides on a cookie, so every write also needs the CSRF token a third-party page cannot read
+    const forged = await request(t.app.getHttpServer())
+      .post('/api/v1/portal/people')
+      .set('Host', s.lab.host)
+      .set('Cookie', `lf_pt=${c.cookies.get('lf_pt')}`)
+      .send({ fullNameAr: 'شخص مزيف', relation: 'OTHER', sex: 'MALE', birthDate: '2000-01-01' });
+    expect(forged.status).toBe(403);
+    expect(forged.body.error.code).toMatch(/^CSRF/);
     // the same email at another lab is another account with nothing linked
     const there = await signIn('karim.known@example.com', other);
     expect(there.me.people).toEqual([]);
@@ -167,6 +176,7 @@ describe('online booking and the patient portal', () => {
     const { c } = await signIn('mona@example.com');
     const self = await addSelf(c);
     expect((await c.post('/api/v1/portal/people', { fullNameAr: 'منى تانية', relation: 'SELF', sex: 'FEMALE', birthDate: '1990-05-01' })).body.error.code).toBe('SELF_EXISTS');
+    expect((await c.post('/api/v1/portal/people', { fullNameAr: 'رقم غلط', relation: 'CHILD', sex: 'MALE', birthDate: '2015-02-02', phone: '12' })).status).toBe(400);
     const kid = (await c.post('/api/v1/portal/people', { fullNameAr: 'يوسف أحمد', relation: 'CHILD', sex: 'MALE', birthDate: '2015-02-02' })).body.people.find((x: { relation: string }) => x.relation === 'CHILD').id;
 
     // only people in the account

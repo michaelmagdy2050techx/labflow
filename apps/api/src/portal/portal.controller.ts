@@ -21,7 +21,7 @@ import type { Prisma } from '../generated/prisma/client.js';
 import { day } from '../inventory/stock.js';
 import { loadReport, patientCopy } from '../lims/report-data.js';
 import { Mailer } from '../messaging/mailer.js';
-import { Address, aptSelect, cancelAppointment, createBooking, moveAppointment, type Actor } from '../booking/appointments.controller.js';
+import { Address, aptSelect, Phone, cancelAppointment, createBooking, moveAppointment, type Actor } from '../booking/appointments.controller.js';
 import { HHMM, labWall } from '../booking/clock.js';
 import { onlineSettings } from '../booking/online-settings.js';
 import { TenantRoute } from '../tenancy/surface.js';
@@ -43,7 +43,7 @@ const PersonBody = z
     relation: z.enum(['SELF', 'SPOUSE', 'CHILD', 'PARENT', 'SIBLING', 'OTHER']),
     sex: z.enum(['MALE', 'FEMALE']),
     birthDate: day,
-    phone: z.string().trim().max(20).optional(),
+    phone: Phone.optional(),
   })
   .strict();
 const BookBody = z
@@ -72,10 +72,10 @@ const notFound = (): AppError => AppError.notFound('APPOINTMENT_NOT_FOUND', 'Ø§Ù
 
 const bookingSelect = {
   id: true, appointmentNo: true, type: true, source: true, status: true, scheduledStart: true, scheduledEnd: true, notes: true, cancelReason: true,
-  requestedItems: true, quotedTotal: true, createdAt: true,
+  requestedItems: true, quotedTotal: true, createdAt: true, branchId: true,
   patient: { select: { id: true, fullNameAr: true } },
   branch: { select: { nameAr: true, addressAr: true, phone: true } },
-  homeVisit: { select: { visitNo: true, status: true, addressText: true, travelFee: true, zone: { select: { nameAr: true } } } },
+  homeVisit: { select: { visitNo: true, status: true, addressText: true, travelFee: true, zone: { select: { id: true, nameAr: true } } } },
 } satisfies Prisma.AppointmentSelect;
 type BookingRow = Prisma.AppointmentGetPayload<{ select: typeof bookingSelect }>;
 
@@ -141,6 +141,9 @@ export class PortalController {
   @HttpCode(200)
   async verify(@Body(new ZodPipe(VerifyBody)) b: z.output<typeof VerifyBody>, @Meta() meta: RequestMeta, @Res({ passthrough: true }) res: Response) {
     const tenantId = RequestContextStore.tenant().id;
+    // on top of 5 tries per code: a cap per email and per address, so guessing across many codes stays hopeless
+    await this.rateLimit.consume(`portal-verify:${tenantId}:${b.email}`, 15, 3600);
+    if (meta.ip) await this.rateLimit.consume(`portal-verify-ip:${meta.ip}`, 30, 3600);
     const c = await this.db.read(tenantId, (db) => db.otpChallenge.findFirst({ where: { id: b.verificationId, purpose: 'LOGIN', target: b.email } }));
     if (!c || c.consumedAt || c.expiresAt <= new Date()) throw codeInvalid();
     // the attempt is spent in its own commit before checking, so a wrong code still uses one up
@@ -361,7 +364,10 @@ async function linkedIds(db: TenantClient, accountId: string): Promise<string[]>
  * registered under one email) are linked as OTHER. Records the account unlinked stay unlinked.
  */
 async function linkKnownRecords(db: TenantClient, tenantId: string, accountId: string, email: string): Promise<number> {
-  const found = await db.patient.findMany({ where: { email: { equals: email, mode: 'insensitive' }, isActive: true, anonymizedAt: null }, select: { id: true } });
+  // lower(email) is indexed; the tenant condition repeats what row-level security already enforces
+  const found = await db.$queryRaw<{ id: string }[]>`
+    SELECT "id" FROM "Patient"
+    WHERE "tenantId" = ${tenantId}::uuid AND lower("email") = ${email} AND "isActive" AND "anonymizedAt" IS NULL`;
   if (!found.length) return 0;
   const existing = await db.familyLink.findMany({ where: { accountId }, select: { patientId: true, relation: true } });
   const fresh = found.filter((f) => !existing.some((e) => e.patientId === f.id));

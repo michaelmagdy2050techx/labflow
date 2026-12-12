@@ -35,7 +35,7 @@ const text = (max: number) =>
     .nullable()
     .optional()
     .transform((v) => v || null);
-const Phone = z
+export const Phone = z
   .string()
   .trim()
   .transform((v, ctx) => {
