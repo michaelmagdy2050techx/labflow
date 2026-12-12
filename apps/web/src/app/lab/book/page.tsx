@@ -233,6 +233,11 @@ export default function BookPage() {
           ) : me.people.length === 0 || adding ? (
             <div className="rounded-lg border border-line bg-paper p-4">
               <h2 className="mb-3 font-semibold">{me.people.length === 0 ? "بياناتك" : "ضيف حد من العيلة"}</h2>
+              {me.people.length === 0 && me.waitingForLab && (
+                <p className="mb-3 rounded-md bg-cobalt-wash px-3 py-2 text-sm text-ink-2" data-testid="waiting-for-lab">
+                  فيه ملف في المعمل بإيميلك مستني تأكيد المعمل عشان يظهر في حسابك. تقدر تستنى التأكيد، أو تكمل الحجز ببياناتك دلوقتي.
+                </p>
+              )}
               <PersonForm
                 self={!me.people.some((p) => p.relation === "SELF")}
                 onDone={(_, added) => {

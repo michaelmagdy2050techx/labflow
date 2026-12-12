@@ -16,6 +16,7 @@ const INACTIVE = new Set(["SUSPENDED", "CANCELLED", "PENDING_DELETION"]);
 const nav: { href: string; label: string; permission?: string | string[]; module?: string; collector?: boolean; whileSuspended?: boolean }[] = [
   { href: "/", label: "الرئيسية", whileSuspended: true },
   { href: "/patients", label: "المرضى", permission: "patients.read" },
+  { href: "/portal-links", label: "ربط حسابات المرضى", permission: "patients.update", module: "module.online_booking" },
   { href: "/my-visits", label: "زياراتي", collector: true },
   { href: "/appointments", label: "المواعيد", permission: ["appointments.view", "appointments.create", "appointments.manage"] },
   { href: "/home-visits", label: "الزيارات المنزلية", permission: ["homevisits.dispatch", "homevisits.configure"], module: "module.home_collection" },

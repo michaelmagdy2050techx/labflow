@@ -41,6 +41,8 @@ export interface Person {
 export interface Me {
   email: string;
   people: Person[];
+  /** the lab holds records under this email that staff have not confirmed yet */
+  waitingForLab: boolean;
 }
 
 export interface BookingInfo {

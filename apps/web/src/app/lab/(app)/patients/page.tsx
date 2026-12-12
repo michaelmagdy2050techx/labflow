@@ -33,6 +33,8 @@ export default function Patients() {
     placeholderData: keepPreviousData,
   });
   const pages = list.data ? Math.max(1, Math.ceil(list.data.total / PAGE_SIZE)) : 1;
+  const linking = can(c.access, "patients.update") && c.modules.includes("module.online_booking");
+  const links = useQuery({ queryKey: ["portal-links", "summary"], queryFn: () => labApi.get<{ pending: number }>("/v1/portal-links/summary"), enabled: linking });
 
   return (
     <div className="mx-auto max-w-5xl">
@@ -47,6 +49,20 @@ export default function Patients() {
           </Button>
         )}
       </div>
+
+      {links.data && links.data.pending > 0 && (
+        <Link
+          href="/portal-links"
+          className="mb-3 flex items-center gap-3 rounded-lg border border-warn/40 bg-warn-wash px-4 py-3 text-sm hover:border-warn"
+          data-testid="pending-links"
+        >
+          <span className="min-w-0 flex-1">
+            <b className="text-warn">{links.data.pending === 1 ? "طلب واحد" : `${links.data.pending} طلبات`} ربط حساب أونلاين مستنية موافقتك.</b>{" "}
+            <span className="text-ink-2">مريض دخل على الموقع بإيميل متسجل على ملف عندك.</span>
+          </span>
+          <span className="font-medium text-cobalt-ink">راجعها</span>
+        </Link>
+      )}
 
       <div className="mb-3">
         <label className="sr-only" htmlFor="patient-search">

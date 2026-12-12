@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useState } from "react";
 import { Dialog } from "@/components/dialog";
 import { Button, Field, Input, Notice } from "@/components/ui";
+import { currencyLabel, fmtDate, type InvoiceStatus, invoiceStatusLabel, invoiceTone, type PayMethod, payMethodLabel, Tag } from "../model";
 import { type ReportData, ReportView } from "../report/report-view";
 import {
   type Booking,
@@ -23,7 +24,7 @@ import {
   why,
 } from "../patient-kit";
 
-type Tab = "bookings" | "results" | "family";
+type Tab = "bookings" | "results" | "invoices" | "family";
 interface ResultItem {
   id: string;
   orderNo: string;
@@ -32,12 +33,48 @@ interface ResultItem {
   patient: { id: string; fullNameAr: string };
   branch: { nameAr: string };
 }
+interface InvoiceRow {
+  id: string;
+  invoiceNo: string;
+  status: InvoiceStatus;
+  currency: string;
+  date: string;
+  total: string;
+  amountPaid: string;
+  balanceDue: string;
+  orderNo: string | null;
+  patient: { id: string; fullNameAr: string };
+  branch: { nameAr: string };
+}
+interface InvoiceDetail {
+  id: string;
+  invoiceNo: string;
+  status: InvoiceStatus;
+  currency: string;
+  date: string;
+  voidedAt: string | null;
+  subtotal: string;
+  discountTotal: string;
+  taxTotal: string;
+  total: string;
+  amountPaid: string;
+  balanceDue: string;
+  lab: { nameAr: string; nameEn: string };
+  patient: { fullNameAr: string; patientNo: string };
+  branch: { nameAr: string; addressAr: string; phone: string | null };
+  order: { id: string; orderNo: string; resultReady: boolean } | null;
+  lines: { description: string; quantity: string; unitPrice: string; discount: string; lineTotal: string }[];
+  payments: { paymentNo: string; method: PayMethod; amount: string; paidAt: string }[];
+  refunds: { paymentNo: string; amount: string; processedAt: string }[];
+}
+const longDate = (iso: string) => new Date(iso).toLocaleDateString("ar-EG-u-nu-latn", { day: "numeric", month: "long", year: "numeric" });
 
-/** The patient's own space on the lab's site: bookings (move or cancel within the lab's notice), released results, family. */
+/** The patient's own space on the lab's site: bookings (move or cancel within the lab's notice), released results, bills, family. */
 export default function PortalPage() {
   const { me, signedOut, pending, error } = useMe();
   const [tab, setTab] = useState<Tab>("bookings");
   const [report, setReport] = useState<string | null>(null);
+  const [invoice, setInvoice] = useState<string | null>(null);
   // a full reload after signing out leaves no bookings or results in this tab's memory (shared phones)
   const logout = useMutation({
     mutationFn: () => portalApi.post("/v1/portal/auth/logout"),
@@ -45,6 +82,18 @@ export default function PortalPage() {
   });
 
   if (report) return <OpenReport orderId={report} onClose={() => setReport(null)} />;
+  if (invoice) {
+    return (
+      <OpenInvoice
+        id={invoice}
+        onClose={() => setInvoice(null)}
+        onResult={(orderId) => {
+          setInvoice(null);
+          setReport(orderId);
+        }}
+      />
+    );
+  }
 
   return (
     <PatientShell here="portal">
@@ -67,11 +116,20 @@ export default function PortalPage() {
               خروج
             </Button>
           </div>
+          {me.waitingForLab && (
+            <div className="mb-4 rounded-lg border border-cobalt/30 bg-cobalt-wash px-4 py-3" role="status" data-testid="waiting-for-lab">
+              <p className="font-semibold text-cobalt-ink">عندك ملف في المعمل مستني التأكيد</p>
+              <p className="mt-0.5 text-sm text-ink-2">
+                فيه ملف متسجل في المعمل بإيميلك. أول ما المعمل يتأكد إنه بتاعك أو بتاع حد من عيلتك، هيظهر هنا بنتايجه وفواتيره.
+              </p>
+            </div>
+          )}
           <div className="mb-4 flex gap-1 rounded-lg bg-paper p-1 ring-1 ring-line" role="tablist">
             {(
               [
                 ["bookings", "حجوزاتي"],
                 ["results", "النتايج"],
+                ["invoices", "الفواتير"],
                 ["family", "العيلة"],
               ] as const
             ).map(([k, label]) => (
@@ -80,7 +138,7 @@ export default function PortalPage() {
                 role="tab"
                 aria-selected={tab === k}
                 onClick={() => setTab(k)}
-                className="flex-1 rounded-md px-3 py-2 text-sm aria-selected:bg-cobalt aria-selected:font-semibold aria-selected:text-white"
+                className="flex-1 rounded-md px-1 py-2 text-sm aria-selected:bg-cobalt aria-selected:font-semibold aria-selected:text-white"
               >
                 {label}
               </button>
@@ -88,7 +146,8 @@ export default function PortalPage() {
           </div>
           {tab === "bookings" && <Bookings />}
           {tab === "results" && <Results onOpen={setReport} />}
-          {tab === "family" && <Family people={me.people} />}
+          {tab === "invoices" && <Invoices onOpen={setInvoice} />}
+          {tab === "family" && <Family people={me.people} waiting={me.waitingForLab} />}
         </>
       )}
     </PatientShell>
@@ -226,7 +285,7 @@ function Results({ onOpen }: { onOpen: (orderId: string) => void }) {
     return (
       <div className="rounded-lg border border-dashed border-line bg-paper p-5 text-center text-sm text-ink-2">
         مفيش نتايج لسه. أول ما المعمل يطلّع نتيجة ليك أو لحد من عيلتك هتلاقيها هنا.
-        <p className="mt-2 text-xs text-ink-3">النتايج بتظهر للأشخاص اللي متسجلين في المعمل بنفس إيميلك، أو اللي ضفتهم من الحساب ده.</p>
+        <p className="mt-2 text-xs text-ink-3">النتايج بتظهر للأشخاص اللي في حسابك: اللي ضفتهم بنفسك، واللي المعمل أكّد إنهم تبعك.</p>
       </div>
     );
   }
@@ -272,12 +331,211 @@ function OpenReport({ orderId, onClose }: { orderId: string; onClose: () => void
   );
 }
 
-function Family({ people }: { people: { id: string; fullNameAr: string; relation: keyof typeof relationLabel; birthDate: string | null }[] }) {
+function Invoices({ onOpen }: { onOpen: (id: string) => void }) {
+  const q = useQuery({
+    queryKey: ["portal-invoices"],
+    queryFn: () => portalApi.get<{ items: InvoiceRow[]; outstanding: { currency: string; amount: string }[] }>("/v1/portal/invoices"),
+  });
+  if (q.isPending) return <p className="text-sm text-ink-3">جاري التحميل…</p>;
+  if (q.isError) return <Notice>{why(q.error)}</Notice>;
+  if (q.data.items.length === 0) {
+    return (
+      <div className="rounded-lg border border-dashed border-line bg-paper p-5 text-center text-sm text-ink-2">
+        مفيش فواتير لسه. فواتير زياراتك وزيارات عيلتك للمعمل هتظهر هنا.
+      </div>
+    );
+  }
+  return (
+    <div className="space-y-3">
+      {q.data.outstanding.length > 0 && (
+        <div className="rounded-lg border border-warn/40 bg-warn-wash px-4 py-3" data-testid="invoices-due">
+          <p className="font-semibold text-warn">باقي عليك {q.data.outstanding.map((o) => price(o.amount, o.currency)).join(" + ")}</p>
+          <p className="mt-0.5 text-sm text-ink-2">الباقي بيتدفع في فرع المعمل.</p>
+        </div>
+      )}
+      <ul className="space-y-2">
+        {q.data.items.map((i) => {
+          const owed = (i.status === "ISSUED" || i.status === "PARTIALLY_PAID") && i.balanceDue !== "0.00";
+          return (
+            <li key={i.id}>
+              <button type="button" onClick={() => onOpen(i.id)} className="w-full rounded-lg border border-line bg-paper p-4 text-start hover:border-cobalt" data-testid={`invoice-${i.invoiceNo}`}>
+                <span className="flex items-center gap-2">
+                  <span className="min-w-0 flex-1 truncate font-semibold">{i.patient.fullNameAr}</span>
+                  <Tag tone={invoiceTone[i.status]}>{invoiceStatusLabel[i.status]}</Tag>
+                </span>
+                <span className="mt-0.5 block text-sm text-ink-2">
+                  {longDate(i.date)} · {i.branch.nameAr}
+                </span>
+                <span className="mt-2 flex flex-wrap items-baseline gap-x-3 text-sm">
+                  <span>
+                    الإجمالي <b>{price(i.total, i.currency)}</b>
+                  </span>
+                  {owed && <span className="text-warn">باقي {price(i.balanceDue, i.currency)}</span>}
+                  <span className="ms-auto font-medium text-cobalt-ink">افتح</span>
+                </span>
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}
+
+/** One bill, laid out like the lab's printed receipt so it can be printed or saved as PDF from the browser. */
+function OpenInvoice({ id, onClose, onResult }: { id: string; onClose: () => void; onResult: (orderId: string) => void }) {
+  const q = useQuery({ queryKey: ["portal-invoice", id], queryFn: () => portalApi.get<InvoiceDetail>(`/v1/portal/invoices/${id}`), retry: false });
+  if (!q.data) {
+    return (
+      <PatientShell here="portal">
+        {q.isError ? <Notice>{why(q.error)}</Notice> : <p className="text-sm text-ink-3">جاري التحميل…</p>}
+        <Button className="mt-3" onClick={onClose}>
+          رجوع
+        </Button>
+      </PatientShell>
+    );
+  }
+  const v = q.data;
+  const cur = currencyLabel(v.currency);
+  const amt = (x: string) => (
+    <span className="whitespace-nowrap">
+      <bdi dir="ltr">{x}</bdi> {cur}
+    </span>
+  );
+  const open = v.status === "ISSUED" || v.status === "PARTIALLY_PAID";
+  const netShown = v.refunds.length > 0 || v.status === "VOID" || v.status === "REFUNDED";
+  return (
+    <main className="mx-auto min-h-dvh max-w-md bg-paper p-5 text-sm text-ink print:max-w-none print:p-0" data-testid="invoice-view">
+      <div className="mb-4 flex gap-2 print:hidden">
+        <Button onClick={onClose}>رجوع لحسابي</Button>
+        <Button className="ms-auto" onClick={() => window.print()}>
+          اطبع
+        </Button>
+      </div>
+      <header className="border-b border-ink pb-3 text-center">
+        <h1 className="text-lg font-bold">{v.lab.nameAr}</h1>
+        <p>{v.branch.nameAr}</p>
+        <p className="text-xs">{v.branch.addressAr}</p>
+        {v.branch.phone && (
+          <p className="text-xs">
+            <bdi dir="ltr">{v.branch.phone}</bdi>
+          </p>
+        )}
+      </header>
+      <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 border-b border-dashed border-ink py-3">
+        <dt>الفاتورة</dt>
+        <dd>
+          <bdi dir="ltr">{v.invoiceNo}</bdi>
+        </dd>
+        {v.order && (
+          <>
+            <dt>الطلب</dt>
+            <dd>
+              <bdi dir="ltr">{v.order.orderNo}</bdi>
+            </dd>
+          </>
+        )}
+        <dt>التاريخ</dt>
+        <dd>{fmtDate(v.date, true)}</dd>
+        <dt>المريض</dt>
+        <dd>
+          {v.patient.fullNameAr} (<bdi dir="ltr">{v.patient.patientNo}</bdi>)
+        </dd>
+        <dt>الحالة</dt>
+        <dd>
+          <Tag tone={invoiceTone[v.status]}>{invoiceStatusLabel[v.status]}</Tag>
+        </dd>
+      </dl>
+      <table className="w-full border-b border-dashed border-ink">
+        <tbody>
+          {v.lines.map((l, i) => (
+            <tr key={i} className="align-top">
+              <td className="py-1">
+                {l.description}
+                {l.quantity !== "1" && (
+                  <>
+                    {" "}
+                    × <bdi dir="ltr">{l.quantity}</bdi>
+                  </>
+                )}
+                {l.discount !== "0.00" && <span className="block text-xs text-ink-3">بعد خصم {amt(l.discount)}</span>}
+              </td>
+              <td className="py-1 text-end">{amt(l.lineTotal)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <dl className="grid grid-cols-[1fr_auto] gap-y-0.5 py-3">
+        <dt>المجموع</dt>
+        <dd className="text-end">{amt(v.subtotal)}</dd>
+        {v.discountTotal !== "0.00" && (
+          <>
+            <dt>الخصم</dt>
+            <dd className="text-end">− {amt(v.discountTotal)}</dd>
+          </>
+        )}
+        {v.taxTotal !== "0.00" && (
+          <>
+            <dt>الضريبة</dt>
+            <dd className="text-end">{amt(v.taxTotal)}</dd>
+          </>
+        )}
+        <dt className="font-bold">الإجمالي</dt>
+        <dd className="text-end font-bold">{amt(v.total)}</dd>
+        {v.payments.map((p) => (
+          <div key={p.paymentNo} className="contents">
+            <dt>
+              دفعت {payMethodLabel[p.method]} <span className="text-xs text-ink-3">{fmtDate(p.paidAt)}</span>
+            </dt>
+            <dd className="text-end">{amt(p.amount)}</dd>
+          </div>
+        ))}
+        {v.refunds.map((r, i) => (
+          <div key={i} className="contents">
+            <dt>
+              اترجعلك <span className="text-xs text-ink-3">{fmtDate(r.processedAt)}</span>
+            </dt>
+            <dd className="text-end">− {amt(r.amount)}</dd>
+          </div>
+        ))}
+        {netShown && (
+          <>
+            <dt className="font-bold">صافي اللي دفعته</dt>
+            <dd className="text-end font-bold">{amt(v.amountPaid)}</dd>
+          </>
+        )}
+        {open && (
+          <>
+            <dt className="font-bold">الباقي</dt>
+            <dd className="text-end font-bold">{amt(v.balanceDue)}</dd>
+          </>
+        )}
+      </dl>
+      {open && v.balanceDue !== "0.00" && <p className="rounded-md bg-warn-wash px-3 py-2 text-warn print:hidden">الباقي بيتدفع في الفرع.</p>}
+      {v.status === "VOID" && (
+        <p className="rounded-md bg-bench px-3 py-2 text-ink-2 print:hidden">
+          الفاتورة دي اتلغت{v.voidedAt ? ` يوم ${fmtDate(v.voidedAt)}` : ""}. لو ليك فلوس عند المعمل كلم الفرع.
+        </p>
+      )}
+      {v.order?.resultReady && (
+        <Button tone="primary" className="mt-3 w-full print:hidden" onClick={() => onResult(v.order!.id)}>
+          شوف النتيجة
+        </Button>
+      )}
+    </main>
+  );
+}
+
+function Family({ people, waiting }: { people: { id: string; fullNameAr: string; relation: keyof typeof relationLabel; birthDate: string | null }[]; waiting: boolean }) {
   const [adding, setAdding] = useState(false);
   const hasSelf = people.some((p) => p.relation === "SELF");
   return (
     <div className="space-y-3">
-      {people.length === 0 && !adding && <p className="text-sm text-ink-2">ضيف بياناتك الأول عشان تقدر تحجز.</p>}
+      {people.length === 0 && !adding && (
+        <p className="text-sm text-ink-2">
+          {waiting ? "لو انت صاحب الملف اللي مستني التأكيد، الأفضل تستنى المعمل بدل ما تضيف نفسك من جديد. لو محتاج تحجز دلوقتي ضيف بياناتك." : "ضيف بياناتك الأول عشان تقدر تحجز."}
+        </p>
+      )}
       <ul className="space-y-2">
         {people.map((p) => (
           <li key={p.id} className="flex items-center gap-3 rounded-lg border border-line bg-paper p-4" data-testid={`family-${p.fullNameAr}`}>
@@ -301,7 +559,9 @@ function Family({ people }: { people: { id: string; fullNameAr: string; relation
           {hasSelf ? "+ ضيف حد من العيلة" : "+ ضيف بياناتك"}
         </Button>
       )}
-      <p className="text-xs text-ink-3">لو حد من عيلتك متسجل في المعمل بإيميل تاني، هيظهر في حسابه هو بس. اطلب من المعمل يعدّل الإيميل لو محتاج.</p>
+      <p className="text-xs text-ink-3">
+        الملفات المتسجلة في المعمل بإيميلك بتظهر هنا بعد ما المعمل يأكدها. لو حد من عيلتك متسجل بإيميل تاني، اطلب من المعمل يعدّله.
+      </p>
     </div>
   );
 }
