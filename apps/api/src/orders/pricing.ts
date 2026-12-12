@@ -77,18 +77,53 @@ export async function priceItems(db: TenantClient, branchId: string, items: Item
   return { lines, subtotal };
 }
 
-/** Discount amount (exact cents) and how it splits over the lines, largest remainder on the last line. */
+/** A manual discount (any staff reason): exact cents, spread over every line. Refused when it is more than the order. */
 export function applyDiscount(lines: PricedLine[], subtotal: string, d: { type: 'PERCENT' | 'FIXED'; value: string } | undefined): { total: string; perLine: string[]; percent: Decimal } {
   const sub = new Decimal(subtotal);
   if (!d || sub.isZero()) return { total: '0.00', perLine: lines.map(() => '0.00'), percent: new Decimal(0) };
-  const amount = d.type === 'PERCENT' ? sub.mul(d.value).div(100).toDecimalPlaces(2, Decimal.ROUND_HALF_UP) : new Decimal(d.value);
   if (d.type === 'PERCENT' && new Decimal(d.value).gt(100)) throw AppError.badRequest('DISCOUNT_INVALID', 'نسبة الخصم أكبر من 100%.');
+  const amount = d.type === 'PERCENT' ? sub.mul(d.value).div(100).toDecimalPlaces(2, Decimal.ROUND_HALF_UP) : new Decimal(d.value);
   if (amount.gt(sub)) throw AppError.badRequest('DISCOUNT_INVALID', 'الخصم أكبر من قيمة الطلب.');
-  // proportional shares rounded down, then the leftover cents one by one to lines that still have room
-  const shares = lines.map((l) => amount.mul(l.unitPrice).div(sub).toDecimalPlaces(2, Decimal.ROUND_DOWN));
+  return { total: money(amount), perLine: spread(lines, amount, lines.map(() => true)), percent: amount.div(sub).mul(100) };
+}
+
+export interface DiscountTerms {
+  type: 'PERCENT' | 'FIXED';
+  value: string;
+  /** most a percentage may take off */
+  maxAmount: string | null;
+  /** null: every line; otherwise only these tests (ordered alone) and packages */
+  targets: { testIds: Set<string>; packageIds: Set<string> } | null;
+}
+
+/**
+ * A ready-made discount: taken only off the lines it covers, a percentage capped at `maxAmount`, a fixed amount
+ * capped at what those lines cost. `eligible` is what the covered lines add up to (0 when none is in the order).
+ */
+export function ruleDiscount(lines: PricedLine[], t: DiscountTerms): { total: string; perLine: string[]; eligible: string } {
+  const covered = lines.map((l) => !t.targets || (l.testId !== null && t.targets.testIds.has(l.testId)) || (l.packageId !== null && t.targets.packageIds.has(l.packageId)));
+  const base = lines.reduce((s, l, i) => (covered[i] ? s.plus(l.unitPrice) : s), new Decimal(0));
+  let amount = t.type === 'PERCENT' ? base.mul(t.value).div(100).toDecimalPlaces(2, Decimal.ROUND_HALF_UP) : new Decimal(t.value);
+  if (t.type === 'PERCENT' && t.maxAmount !== null) amount = Decimal.min(amount, t.maxAmount);
+  amount = Decimal.min(amount, base);
+  return { total: money(amount), perLine: spread(lines, amount, covered), eligible: money(base) };
+}
+
+/**
+ * Splits an amount over the covered lines in proportion to their prices: shares rounded down to the cent, then the
+ * leftover cents one by one to the dearest lines that still have room. Never more than a line's price.
+ */
+function spread(lines: PricedLine[], amount: Decimal, covered: boolean[]): string[] {
+  const base = lines.reduce((s, l, i) => (covered[i] ? s.plus(l.unitPrice) : s), new Decimal(0));
+  if (amount.lte(0) || base.isZero()) return lines.map(() => '0.00');
+  if (amount.gt(base)) throw new Error('discount larger than the lines it covers');
+  const shares = lines.map((l, i) => (covered[i] ? amount.mul(l.unitPrice).div(base).toDecimalPlaces(2, Decimal.ROUND_DOWN) : new Decimal(0)));
   let left = amount.minus(shares.reduce((a, b) => a.plus(b), new Decimal(0)));
   const cent = new Decimal('0.01');
-  const order = lines.map((_, i) => i).sort((a, b) => new Decimal(lines[b]!.unitPrice).cmp(lines[a]!.unitPrice));
+  const order = lines
+    .map((_, i) => i)
+    .filter((i) => covered[i])
+    .sort((a, b) => new Decimal(lines[b]!.unitPrice).cmp(lines[a]!.unitPrice));
   while (left.gt(0)) {
     for (const i of order) {
       if (left.lte(0)) break;
@@ -98,6 +133,5 @@ export function applyDiscount(lines: PricedLine[], subtotal: string, d: { type: 
       }
     }
   }
-  const perLine = shares.map((x) => money(x));
-  return { total: money(amount), perLine, percent: amount.div(sub).mul(100) };
+  return shares.map((x) => money(x));
 }

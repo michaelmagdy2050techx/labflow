@@ -28,7 +28,7 @@ const COLLECTED = Prisma.sql`p."status"::text IN ('SUCCEEDED', 'PARTIALLY_REFUND
 /** Invoices still owed or settled; voided ones (cancelled orders) are reported apart. */
 const BILLED = Prisma.sql`i."status"::text IN ('ISSUED', 'PARTIALLY_PAID', 'PAID')`;
 
-type Scope = { all: boolean; ids: string[] };
+export type Scope = { all: boolean; ids: string[] };
 export type Range = { from: string; to: string; tz: string };
 
 /**
@@ -286,7 +286,7 @@ export class FinanceReportsController {
   }
 }
 
-function scopeOf(a: Access, branchId?: string): Scope {
+export function scopeOf(a: Access, branchId?: string): Scope {
   if (branchId) {
     if (!can(a, 'finance.view', branchId)) throw AppError.forbidden('OUT_OF_SCOPE', 'مش مسموحلك تشوف ماليات الفرع ده.');
     return { all: false, ids: [branchId] };

@@ -16,6 +16,7 @@ export const TENANT_MODELS = new Set<string>([
   'CoverageZone',
   'DataSubjectRequest',
   'Discount',
+  'DiscountTarget',
   'Doctor',
   'DoctorContract',
   'DoctorContractDocument',

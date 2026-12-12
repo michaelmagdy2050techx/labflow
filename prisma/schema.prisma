@@ -707,6 +707,7 @@ model Tenant {
   testPackages               TestPackage[]
   testPackageItems           TestPackageItem[]
   discounts                  Discount[]
+  discountTargets            DiscountTarget[]
   coverageZones              CoverageZone[]
   zoneWorkingHours           ZoneWorkingHours[]
   collectorProfiles          CollectorProfile[]
@@ -1698,6 +1699,7 @@ model Test {
   testBranchAvailabilities TestBranchAvailability[]
   priceHistories           PriceHistory[]
   testPackageItems         TestPackageItem[]
+  discountTargets          DiscountTarget[]
   orderItems               OrderItem[]
   instrumentTestMappings   InstrumentTestMapping[]
   results                  Result[]
@@ -1808,6 +1810,7 @@ model TestPackage {
   tenant           Tenant            @relation(fields: [tenantId], references: [id], onDelete: Restrict)
   priceHistories   PriceHistory[]
   testPackageItems TestPackageItem[]
+  discountTargets  DiscountTarget[]
   orderItems       OrderItem[]
 
   @@unique([tenantId, id])
@@ -1828,29 +1831,58 @@ model TestPackageItem {
   @@id([tenantId, packageId, testId])
 }
 
+/// A ready-made discount the lab defines once: picked from a list at reception, or applied by typing its code.
+/// Its terms (type, value, cap, minimum, targets, code) are frozen once an order uses it. Uses are counted from live
+/// orders, so a cancelled order gives its use back. Never applied to the home-visit fee.
 model Discount {
   id                 String       @id @default(uuid(7)) @db.Uuid
   tenantId           String       @db.Uuid
-  code               String? // null = staff-applied discount rule without code
+  /// upper-case letters, digits and dashes; null = picked from the list at reception, no code needed
+  code               String?
   nameAr             String
-  nameEn             String
+  nameEn             String?
   type               DiscountType
   value              Decimal      @db.Decimal(14, 2)
-  maxUses            Int?
-  usedCount          Int          @default(0)
+  /// most a percentage discount may take off one order
+  maxAmount          Decimal?     @db.Decimal(14, 2)
+  /// the order's tests and packages must add up to at least this before the discount
   minSubtotal        Decimal?     @db.Decimal(14, 2)
-  validFrom          DateTime?
-  validTo            DateTime?
-  appliesToVisitFee  Boolean      @default(false)
+  maxUses            Int?
+  oncePerPatient     Boolean      @default(false)
+  /// lab-calendar days, both included
+  validFrom          DateTime?    @db.Date
+  validTo            DateTime?    @db.Date
+  /// only staff with `catalog.discounts` in the branch may apply it
   requiresPermission Boolean      @default(false)
   isActive           Boolean      @default(true)
+  createdById        String?      @db.Uuid
   createdAt          DateTime     @default(now())
+  updatedAt          DateTime     @updatedAt
 
-  tenant Tenant  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  orders Order[]
+  tenant  Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  targets DiscountTarget[]
+  orders  Order[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, code])
+}
+
+/// Limits a discount to some tests or packages (exactly one of the two per row). A discount without targets covers every line.
+model DiscountTarget {
+  id         String  @id @default(uuid(7)) @db.Uuid
+  tenantId   String  @db.Uuid
+  discountId String  @db.Uuid
+  testId     String? @db.Uuid
+  packageId  String? @db.Uuid
+
+  tenant   Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  discount Discount     @relation(fields: [tenantId, discountId], references: [tenantId, id], onDelete: Cascade)
+  test     Test?        @relation(fields: [tenantId, testId], references: [tenantId, id], onDelete: Restrict)
+  package  TestPackage? @relation(fields: [tenantId, packageId], references: [tenantId, id], onDelete: Restrict)
+
+  @@unique([discountId, testId])
+  @@unique([discountId, packageId])
+  @@index([tenantId, discountId])
 }
 
 // =============================================================================
@@ -2004,6 +2036,11 @@ model Order {
   visitFee          Decimal       @default(0) @db.Decimal(14, 2)
   total             Decimal       @db.Decimal(14, 2)
   discountId        String?       @db.Uuid
+  /// why staff gave a manual discount; for staff eyes, not printed for the patient
+  discountReason    String?
+  /// name and code of the ready-made discount as they were when the order was made
+  discountName      String?
+  discountCode      String?
   createdById       String?       @db.Uuid
   cancelledAt       DateTime?
   cancelReason      String?
@@ -2028,6 +2065,7 @@ model Order {
   @@index([tenantId, patientId, createdAt])
   @@index([tenantId, branchId, status, createdAt])
   @@index([tenantId, referringDoctorId, createdAt])
+  @@index([tenantId, discountId])
 }
 
 /// A package line has child test lines (parentItemId). Prices are snapshots.

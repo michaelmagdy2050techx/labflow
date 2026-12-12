@@ -42,7 +42,7 @@ export const PERMISSIONS: readonly PermissionDef[] = [
   p('catalog.read', 'عرض دليل التحاليل', 'View test catalog'),
   p('catalog.update', 'تعديل دليل التحاليل', 'Edit test catalog'),
   p('catalog.pricing', 'تعديل الأسعار', 'Edit prices'),
-  p('catalog.discounts', 'خصومات أكبر من الحد العادي', 'Discounts above default limit'),
+  p('catalog.discounts', 'الخصومات الجاهزة وأكوادها، وخصم أكبر من الحد العادي', 'Ready-made discounts and codes, and discounts above the default limit'),
   p('catalog.ranges.edit', 'كتابة مسودة القيم المرجعية', 'Draft reference ranges'),
   p('catalog.ranges.approve', 'اعتماد القيم المرجعية', 'Approve reference ranges', true),
 

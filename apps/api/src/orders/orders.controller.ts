@@ -19,6 +19,7 @@ import { lockLimit } from '../lab/scope.js';
 import { CurrentAccess, RequirePermission } from '../rbac/permission.guard.js';
 import { type Access, branchesWith, can } from '../rbac/rbac.service.js';
 import { TenantRoute } from '../tenancy/surface.js';
+import { type AppliedRule, applyRule } from '../discounts/rules.js';
 import { applyDiscount, type ItemRef, priceItems } from './pricing.js';
 
 const Item = z.union([z.object({ testId: z.uuid() }).strict(), z.object({ packageId: z.uuid() }).strict()]);
@@ -36,7 +37,19 @@ const CreateBody = z
       .nullable()
       .optional()
       .transform((v) => v || null),
-    discount: z.object({ type: z.enum(['PERCENT', 'FIXED']), value: Amount, reason: z.string().trim().min(3, 'اكتب سبب الخصم').max(200) }).strict().optional(),
+    /** a manual discount, within the giver's limit */
+    discount: z
+      .object({
+        type: z.enum(['PERCENT', 'FIXED']),
+        value: Amount.refine((v) => new Decimal(v).gt(0), 'قيمة الخصم لازم تكون أكبر من صفر'),
+        reason: z.string().trim().min(3, 'اكتب سبب الخصم').max(200),
+      })
+      .strict()
+      .optional(),
+    /** a ready-made discount picked from the list (one without a code) */
+    discountId: z.uuid().optional(),
+    /** a ready-made discount's code, as the patient gave it */
+    discountCode: z.string().trim().min(1, 'اكتب كود الخصم').max(40).optional(),
     /** what the screen showed; if prices changed meanwhile the order is refused instead of charging a different amount */
     expectedTotal: Amount.optional(),
     /** the booking this order closes: a checked-in branch visit or a collected home visit (whose travel fee is added) */
@@ -44,7 +57,8 @@ const CreateBody = z
     /** the doctor who sent the patient, from the lab's directory; used for referral counts only */
     referringDoctorId: z.uuid().nullable().optional().transform((v) => v ?? null),
   })
-  .strict();
+  .strict()
+  .refine((b) => [b.discount, b.discountId, b.discountCode].filter((x) => x !== undefined).length <= 1, { message: 'خصم واحد بس على الطلب: يدوي أو جاهز أو بكود', path: ['discount'] });
 const DoctorBody = z.object({ doctorId: z.uuid().nullable() }).strict();
 const ListQuery = z.object({
   q: z.string().trim().max(100).default(''),
@@ -144,8 +158,8 @@ export class OrdersController {
     return this.db.read(p.tenantId, async (db) => {
       const priced = await this.price(db, a, b);
       return {
-        lines: priced.lines.map(({ children, ...l }) => ({ ...l, tests: children.length })), subtotal: priced.subtotal, discountTotal: priced.discount.total,
-        travelFee: priced.travelFee, total: priced.total,
+        lines: priced.lines.map(({ children, ...l }, i) => ({ ...l, tests: children.length, discount: priced.discount.perLine[i]! })), subtotal: priced.subtotal,
+        discountTotal: priced.discount.total, discount: discountOf(priced.rule, b.discount?.reason ?? null, priced.discount.total), travelFee: priced.travelFee, total: priced.total,
       };
     });
   }
@@ -170,7 +184,7 @@ export class OrdersController {
         if (b.referringDoctorId) await assertDoctor(db, b.referringDoctorId);
 
         if (b.appointmentId) await db.$executeRaw`SELECT 1 FROM "Appointment" WHERE "id" = ${b.appointmentId}::uuid FOR UPDATE`;
-        const priced = await this.price(db, a, b);
+        const priced = await this.price(db, a, b, true);
         if (b.expectedTotal !== undefined && b.expectedTotal !== priced.total) {
           throw AppError.conflict('PRICE_CHANGED', 'الأسعار اتغيرت من ساعة ما فتحت الطلب. راجع الإجمالي الجديد.', { total: priced.total });
         }
@@ -183,6 +197,8 @@ export class OrdersController {
             tenantId: p.tenantId, orderNo, patientId: b.patientId, branchId: b.branchId, status: 'REGISTERED', priority: b.priority, source: priced.appointment?.source ?? b.source,
             appointmentId: priced.appointment?.id ?? null, referringDoctorId: b.referringDoctorId,
             clinicalNotes: b.clinicalNotes, currency, subtotal: priced.subtotal, discountTotal: priced.discount.total, total: priced.total, createdById: p.userId,
+            discountId: priced.rule?.id ?? null, discountName: priced.rule?.name ?? null, discountCode: priced.rule?.code ?? null,
+            discountReason: priced.rule ? null : (b.discount?.reason ?? null),
           },
           select: { id: true },
         });
@@ -222,7 +238,14 @@ export class OrdersController {
           p.tenantId,
           {
             actorType: 'STAFF', actorId: p.userId, action: 'order.create', entityType: 'Order', entityId: order.id,
-            metadata: { orderNo, total: priced.total, appointmentId: priced.appointment?.id ?? null, discount: b.discount ? { ...b.discount, amount: priced.discount.total } : null, items: priced.lines.length },
+            metadata: {
+              orderNo, total: priced.total, appointmentId: priced.appointment?.id ?? null, items: priced.lines.length,
+              discount: priced.rule
+                ? { discountId: priced.rule.id, name: priced.rule.name, code: priced.rule.code, amount: priced.discount.total }
+                : b.discount
+                  ? { ...b.discount, amount: priced.discount.total }
+                  : null,
+            },
             meta,
           },
           db,
@@ -274,19 +297,32 @@ export class OrdersController {
     });
   }
 
-  private async price(db: TenantClient, a: Access, b: z.output<typeof CreateBody>) {
+  /**
+   * Prices the order exactly as it will be saved. A ready-made discount was set by someone allowed to, so it is not held
+   * to the giver's manual limit; a manual one is. `lock` (when saving) locks the ready-made discount's row.
+   */
+  private async price(db: TenantClient, a: Access, b: z.output<typeof CreateBody>, lock = false) {
     const { lines, subtotal } = await priceItems(db, b.branchId, b.items as ItemRef[]);
-    const discount = applyDiscount(lines, subtotal, b.discount);
-    if (!discount.percent.isZero() && !can(a, 'catalog.discounts', b.branchId)) {
-      const limit = await discountLimit(db);
-      if (discount.percent.gt(limit)) {
-        throw new AppError(403, 'DISCOUNT_LIMIT', limit.isZero() ? 'الخصم محتاج صلاحية الخصومات.' : `أقصى خصم مسموحلك ${limit.toString()}% من قيمة الطلب.`, { limitPercent: limit.toString() });
+    let discount: { total: string; perLine: string[] };
+    let rule: AppliedRule | null = null;
+    if (b.discountId !== undefined || b.discountCode !== undefined) {
+      const r = await applyRule(db, a, b.discountCode !== undefined ? { code: b.discountCode } : { id: b.discountId! }, { branchId: b.branchId, patientId: b.patientId, lines, subtotal, lock });
+      discount = r;
+      rule = r.rule;
+    } else {
+      const manual = applyDiscount(lines, subtotal, b.discount);
+      if (!manual.percent.isZero() && !can(a, 'catalog.discounts', b.branchId)) {
+        const limit = await discountLimit(db);
+        if (manual.percent.gt(limit)) {
+          throw new AppError(403, 'DISCOUNT_LIMIT', limit.isZero() ? 'الخصم محتاج صلاحية الخصومات.' : `أقصى خصم مسموحلك ${limit.toString()}% من قيمة الطلب.`, { limitPercent: limit.toString() });
+        }
       }
+      discount = manual;
     }
     const apt = b.appointmentId ? await bookingFor(db, b) : null;
     const travelFee = money(apt?.homeVisit?.travelFee.toString() ?? '0');
     return {
-      lines, subtotal: money(new Decimal(subtotal).plus(travelFee)), discount, travelFee, appointment: apt,
+      lines, subtotal: money(new Decimal(subtotal).plus(travelFee)), discount, rule, travelFee, appointment: apt,
       total: money(new Decimal(subtotal).minus(discount.total).plus(travelFee)),
     };
   }
@@ -330,7 +366,7 @@ export async function orderDetail(db: TenantClient, id: string, a: Access) {
     where: { id },
     select: {
       id: true, orderNo: true, status: true, priority: true, source: true, clinicalNotes: true, currency: true, subtotal: true, discountTotal: true, total: true,
-      createdAt: true, cancelledAt: true, cancelReason: true, branchId: true, createdById: true,
+      discountId: true, discountName: true, discountCode: true, discountReason: true, createdAt: true, cancelledAt: true, cancelReason: true, branchId: true, createdById: true,
       appointment: { select: { id: true, appointmentNo: true, type: true } },
       referringDoctor: { select: { id: true, doctorNo: true, fullNameAr: true, specialty: true } },
       branch: { select: { id: true, code: true, nameAr: true, nameEn: true, addressAr: true, phone: true } },
@@ -369,6 +405,7 @@ export async function orderDetail(db: TenantClient, id: string, a: Access) {
     referringDoctor: o.referringDoctor,
     patient: { ...o.patient, birthDate: o.patient.birthDate ? o.patient.birthDate.toISOString().slice(0, 10) : null },
     subtotal: m(o.subtotal), discountTotal: m(o.discountTotal), total: m(o.total),
+    discount: discountOf(o.discountId ? { id: o.discountId, name: o.discountName ?? '', code: o.discountCode } : null, o.discountReason, m(o.discountTotal)),
     items: items.map((i) => ({
       id: i.id, testId: i.testId, packageId: i.packageId, nameAr: i.nameArSnapshot, nameEn: i.nameEnSnapshot, unitPrice: m(i.unitPrice), discount: m(i.discountAmount), status: i.status,
       tests: o.orderItems.filter((c) => c.parentItemId === i.id).map((c) => ({ id: c.id, testId: c.testId, nameAr: c.nameArSnapshot, nameEn: c.nameEnSnapshot, status: c.status })),
@@ -385,6 +422,16 @@ export async function orderDetail(db: TenantClient, id: string, a: Access) {
         }
       : null,
   };
+}
+
+/**
+ * What the discount on an order was: a ready-made one (its name and code as they were then) or a manual one (with the
+ * reason staff gave; orders from before reasons were kept have none). Null when nothing was taken off.
+ */
+function discountOf(rule: AppliedRule | null, reason: string | null, total: string) {
+  if (rule) return { kind: 'RULE' as const, discountId: rule.id, name: rule.name, code: rule.code, reason: null };
+  if (reason !== null || total !== '0.00') return { kind: 'MANUAL' as const, discountId: null, name: null, code: null, reason };
+  return null;
 }
 
 /** A referring doctor must be in this lab's directory and active. */
