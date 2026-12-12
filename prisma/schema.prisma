@@ -207,6 +207,13 @@ enum ContractType {
   OTHER_DOCUMENTED_SERVICES
 }
 
+/// What one fixed fee pays for. There is deliberately no per-patient, per-order or percentage basis.
+enum FeeBasis {
+  PER_MONTH
+  PER_SESSION
+  PER_DELIVERABLE
+}
+
 enum ResultType {
   NUMERIC
   TEXT
@@ -1107,25 +1114,31 @@ model User {
 
   tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
 
-  rangesCreated           TestReferenceRange[] @relation("RangeCreatedBy")
-  rangesReviewed          TestReferenceRange[] @relation("RangeReviewedBy")
-  specimensCollected      Specimen[]           @relation("SpecimenCollectedBy")
-  specimensReceived       Specimen[]           @relation("SpecimenReceivedBy")
-  specimensRejected       Specimen[]           @relation("SpecimenRejectedBy")
-  resultsEntered          Result[]             @relation("ResultEnteredBy")
-  criticalResultsNotified Result[]             @relation("ResultCriticalNotifiedBy")
-  cashSessionsOpened      CashSession[]        @relation("CashOpenedBy")
-  cashSessionsClosed      CashSession[]        @relation("CashClosedBy")
-  cashSessionsReconciled  CashSession[]        @relation("CashReconciledBy")
-  expensesCreated         Expense[]            @relation("ExpenseCreatedBy")
-  expensesApproved        Expense[]            @relation("ExpenseApprovedBy")
-  expensesPaid            Expense[]            @relation("ExpensePaidBy")
-  purchaseOrdersCreated   PurchaseOrder[]      @relation("PurchaseOrderCreatedBy")
-  purchaseOrdersApproved  PurchaseOrder[]      @relation("PurchaseOrderApprovedBy")
-  purchaseOrdersCancelled PurchaseOrder[]      @relation("PurchaseOrderCancelledBy")
-  refundsRequested        Refund[]             @relation("RefundRequestedBy")
-  refundsApproved         Refund[]             @relation("RefundApprovedBy")
-  portalLinkDecisions     PortalLinkRequest[]  @relation("PortalLinkDecidedBy")
+  rangesCreated           TestReferenceRange[]   @relation("RangeCreatedBy")
+  rangesReviewed          TestReferenceRange[]   @relation("RangeReviewedBy")
+  specimensCollected      Specimen[]             @relation("SpecimenCollectedBy")
+  specimensReceived       Specimen[]             @relation("SpecimenReceivedBy")
+  specimensRejected       Specimen[]             @relation("SpecimenRejectedBy")
+  resultsEntered          Result[]               @relation("ResultEnteredBy")
+  criticalResultsNotified Result[]               @relation("ResultCriticalNotifiedBy")
+  cashSessionsOpened      CashSession[]          @relation("CashOpenedBy")
+  cashSessionsClosed      CashSession[]          @relation("CashClosedBy")
+  cashSessionsReconciled  CashSession[]          @relation("CashReconciledBy")
+  expensesCreated         Expense[]              @relation("ExpenseCreatedBy")
+  expensesApproved        Expense[]              @relation("ExpenseApprovedBy")
+  expensesPaid            Expense[]              @relation("ExpensePaidBy")
+  purchaseOrdersCreated   PurchaseOrder[]        @relation("PurchaseOrderCreatedBy")
+  purchaseOrdersApproved  PurchaseOrder[]        @relation("PurchaseOrderApprovedBy")
+  purchaseOrdersCancelled PurchaseOrder[]        @relation("PurchaseOrderCancelledBy")
+  refundsRequested        Refund[]               @relation("RefundRequestedBy")
+  refundsApproved         Refund[]               @relation("RefundApprovedBy")
+  portalLinkDecisions     PortalLinkRequest[]    @relation("PortalLinkDecidedBy")
+  doctorContractsCreated  DoctorContract[]       @relation("DoctorContractCreatedBy")
+  doctorContractsApproved DoctorContract[]       @relation("DoctorContractApprovedBy")
+  doctorContractsEnded    DoctorContract[]       @relation("DoctorContractTerminatedBy")
+  doctorPaymentsCreated   DoctorServicePayment[] @relation("DoctorPaymentCreatedBy")
+  doctorPaymentsApproved  DoctorServicePayment[] @relation("DoctorPaymentApprovedBy")
+  doctorPaymentsPaid      DoctorServicePayment[] @relation("DoctorPaymentPaidBy")
   employee                Employee?
   userRoles               UserRole[]
   userBranches            UserBranch[]
@@ -1480,23 +1493,33 @@ model DoctorContract {
   status             ContractStatus @default(DRAFT)
   startDate          DateTime       @db.Date
   endDate            DateTime?      @db.Date
-  /// Fixed fee for the documented services (e.g. per month or per deliverable). Never a percentage.
-  fixedFeeAmount     Decimal?       @db.Decimal(14, 2)
-  feeCurrency        String?        @db.Char(3)
-  feeBasis           String? // PER_MONTH | PER_DELIVERABLE | PER_SESSION
+  /// Fixed fee for one unit of the documented services (a month, a session or a deliverable). Never a percentage,
+  /// never tied to referred patients, orders or lab revenue (docs/01 §6.9).
+  fixedFeeAmount     Decimal        @db.Decimal(14, 2)
+  feeCurrency        String         @db.Char(3)
+  feeBasis           FeeBasis
+  createdById        String         @db.Uuid
+  /// Set when a second person activates the draft (two-person rule; never the one who drafted it).
   approvedById       String?        @db.Uuid
   approvedAt         DateTime?
   terminatedAt       DateTime?
+  terminatedById     String?        @db.Uuid
+  terminationReason  String?
   createdAt          DateTime       @default(now())
   updatedAt          DateTime       @updatedAt
 
   tenant                  Tenant                   @relation(fields: [tenantId], references: [id], onDelete: Restrict)
   doctor                  Doctor                   @relation(fields: [tenantId, doctorId], references: [tenantId, id], onDelete: Restrict)
+  createdBy               User                     @relation("DoctorContractCreatedBy", fields: [tenantId, createdById], references: [tenantId, id], onDelete: Restrict)
+  approvedBy              User?                    @relation("DoctorContractApprovedBy", fields: [tenantId, approvedById], references: [tenantId, id], onDelete: Restrict)
+  terminatedBy            User?                    @relation("DoctorContractTerminatedBy", fields: [tenantId, terminatedById], references: [tenantId, id], onDelete: Restrict)
   doctorContractDocuments DoctorContractDocument[]
   doctorServicePayments   DoctorServicePayment[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, contractNo])
+  @@index([tenantId, doctorId])
+  @@index([tenantId, status, endDate])
 }
 
 model DoctorContractDocument {
@@ -1516,28 +1539,43 @@ model DoctorContractDocument {
 
 /// Payment for a delivered, documented service under an active contract, with invoice and approver.
 model DoctorServicePayment {
-  id                 String        @id @default(uuid(7)) @db.Uuid
-  tenantId           String        @db.Uuid
-  contractId         String        @db.Uuid
+  id                 String         @id @default(uuid(7)) @db.Uuid
+  tenantId           String         @db.Uuid
+  paymentNo          String
+  contractId         String         @db.Uuid
   serviceDescription String
-  servicePeriodStart DateTime?     @db.Date
-  servicePeriodEnd   DateTime?     @db.Date
+  servicePeriodStart DateTime       @db.Date
+  servicePeriodEnd   DateTime       @db.Date
+  /// How many fee units (months, sessions or deliverables) the doctor's invoice covers; amount <= fee x units.
+  units              Int            @default(1)
   supplierInvoiceNo  String
-  invoiceFileId      String        @db.Uuid
-  amount             Decimal       @db.Decimal(14, 2)
-  currency           String        @db.Char(3)
-  status             ExpenseStatus @default(SUBMITTED)
-  approvedById       String?       @db.Uuid
+  invoiceFileId      String         @db.Uuid
+  amount             Decimal        @db.Decimal(14, 2)
+  currency           String         @db.Char(3)
+  status             ExpenseStatus  @default(SUBMITTED)
+  createdById        String         @db.Uuid
+  /// Who approved or rejected it: never the person who recorded it.
+  approvedById       String?        @db.Uuid
   approvedAt         DateTime?
+  rejectionReason    String?
   paidAt             DateTime?
-  createdById        String        @db.Uuid
-  createdAt          DateTime      @default(now())
+  paidById           String?        @db.Uuid
+  /// Traceable methods only (bank transfer, InstaPay, mobile wallet) with the transfer reference.
+  paymentMethod      PaymentMethod?
+  paymentReference   String?
+  createdAt          DateTime       @default(now())
 
   tenant      Tenant         @relation(fields: [tenantId], references: [id], onDelete: Restrict)
   contract    DoctorContract @relation(fields: [tenantId, contractId], references: [tenantId, id], onDelete: Restrict)
   invoiceFile StoredFile     @relation(fields: [tenantId, invoiceFileId], references: [tenantId, id], onDelete: Restrict)
+  createdBy   User           @relation("DoctorPaymentCreatedBy", fields: [tenantId, createdById], references: [tenantId, id], onDelete: Restrict)
+  approvedBy  User?          @relation("DoctorPaymentApprovedBy", fields: [tenantId, approvedById], references: [tenantId, id], onDelete: Restrict)
+  paidBy      User?          @relation("DoctorPaymentPaidBy", fields: [tenantId, paidById], references: [tenantId, id], onDelete: Restrict)
 
   @@unique([tenantId, id])
+  @@unique([tenantId, paymentNo])
+  @@index([tenantId, contractId, createdAt])
+  @@index([tenantId, status, createdAt])
 }
 
 /// Explicit, consented access of a doctor to a patient's released results.

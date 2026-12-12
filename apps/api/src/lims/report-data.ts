@@ -10,6 +10,7 @@ export async function loadReport(db: TenantClient, orderId: string) {
     where: { id: orderId },
     select: {
       id: true, orderNo: true, createdAt: true, branchId: true, status: true,
+      referringDoctor: { select: { fullNameAr: true, fullNameEn: true } },
       branch: { select: { nameAr: true, nameEn: true, addressAr: true, phone: true } },
       patient: { select: { patientNo: true, fullNameAr: true, fullNameEn: true, sex: true, birthDate: true } },
     },
@@ -33,7 +34,7 @@ export async function loadReport(db: TenantClient, orderId: string) {
     branchId: o.branchId,
     lab,
     branch: o.branch,
-    order: { id: o.id, orderNo: o.orderNo, createdAt: o.createdAt, collectedAt: collected, complete: o.status === 'RELEASED' },
+    order: { id: o.id, orderNo: o.orderNo, createdAt: o.createdAt, collectedAt: collected, complete: o.status === 'RELEASED', referredBy: o.referringDoctor },
     patient: { ...o.patient, birthDate: o.patient.birthDate?.toISOString().slice(0, 10) ?? null },
     report,
     approvedBy: approvers.map((x) => x.actor.fullNameAr),

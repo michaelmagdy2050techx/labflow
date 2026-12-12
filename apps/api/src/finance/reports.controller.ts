@@ -29,12 +29,13 @@ const COLLECTED = Prisma.sql`p."status"::text IN ('SUCCEEDED', 'PARTIALLY_REFUND
 const BILLED = Prisma.sql`i."status"::text IN ('ISSUED', 'PARTIALLY_PAID', 'PAID')`;
 
 type Scope = { all: boolean; ids: string[] };
-type Range = { from: string; to: string; tz: string };
+export type Range = { from: string; to: string; tz: string };
 
 /**
  * Money reports for the lab, in the lab's own time zone: what was billed, what was collected by method,
  * what was refunded, per day, per branch and per cashier, plus what patients still owe. Only branches the
- * caller may see finance for are counted; paid expenses are subtracted for the net after expenses; the tenant is fixed by the session, never by the request.
+ * caller may see finance for are counted; paid expenses (and, for the whole lab, fees paid to doctors under service
+ * contracts) are subtracted for the net after expenses; the tenant is fixed by the session, never by the request.
  *
  * Deliberately absent: revenue by referring doctor. The platform does not compute referral-based payments.
  */
@@ -110,6 +111,16 @@ export class FinanceReportsController {
         db.expense.aggregate({ where: { status: 'APPROVED', ...(scope.all ? {} : { branchId: { in: scope.ids } }) }, _sum: { amount: true }, _count: true }),
       ]);
 
+      // Fees paid to doctors under service contracts belong to the whole lab, so they count only in the all-branches view.
+      const fees = scope.all
+        ? await db.$queryRaw<{ d: string; n: number; amount: string }[]>`
+            SELECT ${localDay(Prisma.sql`x."paidAt"`, r)} AS d, count(*)::int AS n, sum(x."amount")::text AS amount
+            FROM "DoctorServicePayment" x
+            WHERE x."tenantId" = ${t}::uuid AND x."status"::text = 'PAID' AND ${within(Prisma.sql`x."paidAt"`, r)}
+            GROUP BY 1`
+        : null;
+      const feesTotal = fees ? sum(fees) : new Decimal(0);
+
       const methods = group(pays, (x) => x.method);
       const refundMethods = group(refunds, (x) => x.method);
       const collected = sum(pays);
@@ -117,9 +128,10 @@ export class FinanceReportsController {
       const billedTotal = sumOf(billed, (x) => x.total);
       const spentTotal = sum(spent);
 
-      const days = new Map<string, { date: string; billed: Decimal; invoices: number; collected: Decimal; refunded: Decimal; expenses: Decimal }>();
+      const days = new Map<string, { date: string; billed: Decimal; invoices: number; collected: Decimal; refunded: Decimal; expenses: Decimal; doctorServices: Decimal }>();
       const dayRow = (d: string) =>
-        days.get(d) ?? days.set(d, { date: d, billed: new Decimal(0), invoices: 0, collected: new Decimal(0), refunded: new Decimal(0), expenses: new Decimal(0) }).get(d)!;
+        days.get(d) ??
+        days.set(d, { date: d, billed: new Decimal(0), invoices: 0, collected: new Decimal(0), refunded: new Decimal(0), expenses: new Decimal(0), doctorServices: new Decimal(0) }).get(d)!;
       for (const x of billed) {
         const row = dayRow(x.d);
         row.billed = row.billed.plus(x.total);
@@ -128,6 +140,7 @@ export class FinanceReportsController {
       for (const x of pays) dayRow(x.d).collected = dayRow(x.d).collected.plus(x.amount);
       for (const x of refunds) dayRow(x.d).refunded = dayRow(x.d).refunded.plus(x.amount);
       for (const x of spent) dayRow(x.d).expenses = dayRow(x.d).expenses.plus(x.amount);
+      for (const x of fees ?? []) dayRow(x.d).doctorServices = dayRow(x.d).doctorServices.plus(x.amount);
       const categories = new Map<string, { categoryId: string; nameAr: string; count: number; amount: Decimal }>();
       for (const x of spent) {
         const c = categories.get(x.categoryId) ?? categories.set(x.categoryId, { categoryId: x.categoryId, nameAr: x.category, count: 0, amount: new Decimal(0) }).get(x.categoryId)!;
@@ -162,7 +175,10 @@ export class FinanceReportsController {
           net: money(collected.minus(refunded)),
           expenses: money(spentTotal),
           expenseCount: spent.reduce((n, x) => n + x.n, 0),
-          netAfterExpenses: money(collected.minus(refunded).minus(spentTotal)),
+          /** null when the report covers only some branches: these fees are not tied to a branch */
+          doctorServices: fees ? money(feesTotal) : null,
+          doctorServiceCount: fees ? fees.reduce((n, x) => n + x.n, 0) : null,
+          netAfterExpenses: money(collected.minus(refunded).minus(spentTotal).minus(feesTotal)),
           payable: money(payable._sum.amount?.toString() ?? 0),
           payableCount: payable._count,
           voided: money(sumOf(voided, (x) => x.total)),
@@ -177,7 +193,8 @@ export class FinanceReportsController {
           .sort((x, y) => x.date.localeCompare(y.date))
           .map((d) => ({
             date: d.date, invoices: d.invoices, billed: money(d.billed), collected: money(d.collected), refunded: money(d.refunded),
-            net: money(d.collected.minus(d.refunded)), expenses: money(d.expenses), netAfterExpenses: money(d.collected.minus(d.refunded).minus(d.expenses)),
+            net: money(d.collected.minus(d.refunded)), expenses: money(d.expenses), doctorServices: money(d.doctorServices),
+            netAfterExpenses: money(d.collected.minus(d.refunded).minus(d.expenses).minus(d.doctorServices)),
           })),
         byCategory: [...categories.values()].sort((x, y) => y.amount.comparedTo(x.amount)).map((c) => ({ ...c, amount: money(c.amount) })),
         byBranch: branches
@@ -281,12 +298,12 @@ function scopeOf(a: Access, branchId?: string): Scope {
 }
 
 /** Timestamps are stored as UTC without zone; the range is whole days in the lab's time zone. */
-function within(col: Prisma.Sql, r: Range): Prisma.Sql {
+export function within(col: Prisma.Sql, r: Range): Prisma.Sql {
   return Prisma.sql`${col} >= ((${r.from}::date)::timestamp AT TIME ZONE ${r.tz}) AT TIME ZONE 'UTC'
     AND ${col} < (((${r.to}::date) + 1)::timestamp AT TIME ZONE ${r.tz}) AT TIME ZONE 'UTC'`;
 }
 
-function localDay(col: Prisma.Sql, r: Range): Prisma.Sql {
+export function localDay(col: Prisma.Sql, r: Range): Prisma.Sql {
   return Prisma.sql`to_char((${col} AT TIME ZONE 'UTC') AT TIME ZONE ${r.tz}, 'YYYY-MM-DD')`;
 }
 

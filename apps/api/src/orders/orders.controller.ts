@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Headers, HttpCode, Param, ParseUUIDPipe, Post, Query } from '@nestjs/common';
+import { Body, Controller, Get, Headers, HttpCode, Param, ParseUUIDPipe, Post, Put, Query } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
 import { Decimal } from 'decimal.js';
 import { z } from 'zod';
@@ -41,8 +41,11 @@ const CreateBody = z
     expectedTotal: Amount.optional(),
     /** the booking this order closes: a checked-in branch visit or a collected home visit (whose travel fee is added) */
     appointmentId: z.uuid().optional(),
+    /** the doctor who sent the patient, from the lab's directory; used for referral counts only */
+    referringDoctorId: z.uuid().nullable().optional().transform((v) => v ?? null),
   })
   .strict();
+const DoctorBody = z.object({ doctorId: z.uuid().nullable() }).strict();
 const ListQuery = z.object({
   q: z.string().trim().max(100).default(''),
   branchId: z.uuid().optional(),
@@ -164,6 +167,7 @@ export class OrdersController {
         const branch = await db.branch.findUnique({ where: { id: b.branchId }, select: { isActive: true } });
         if (!branch) throw AppError.badRequest('BRANCH_INVALID', 'الفرع مش موجود.');
         if (!branch.isActive) throw AppError.badRequest('BRANCH_INACTIVE', 'الفرع ده موقوف ومينفعش يتسجل عليه طلبات.');
+        if (b.referringDoctorId) await assertDoctor(db, b.referringDoctorId);
 
         if (b.appointmentId) await db.$executeRaw`SELECT 1 FROM "Appointment" WHERE "id" = ${b.appointmentId}::uuid FOR UPDATE`;
         const priced = await this.price(db, a, b);
@@ -177,7 +181,7 @@ export class OrdersController {
         const order = await db.order.create({
           data: {
             tenantId: p.tenantId, orderNo, patientId: b.patientId, branchId: b.branchId, status: 'REGISTERED', priority: b.priority, source: priced.appointment?.source ?? b.source,
-            appointmentId: priced.appointment?.id ?? null,
+            appointmentId: priced.appointment?.id ?? null, referringDoctorId: b.referringDoctorId,
             clinicalNotes: b.clinicalNotes, currency, subtotal: priced.subtotal, discountTotal: priced.discount.total, total: priced.total, createdById: p.userId,
           },
           select: { id: true },
@@ -226,6 +230,26 @@ export class OrdersController {
         return { ...(await orderDetail(db, order.id, a)), overPlanLimit: overLimit };
       }),
     );
+  }
+
+  /** Sets or clears the referring doctor after registration (e.g. the patient remembered later). Counts only. */
+  @Put(':id/referring-doctor')
+  @HttpCode(200)
+  @RequirePermission('orders.create')
+  async setDoctor(@CurrentStaff() p: StaffPrincipal, @CurrentAccess() a: Access, @Param('id', ParseUUIDPipe) id: string, @Body(new ZodPipe(DoctorBody)) b: z.output<typeof DoctorBody>, @Meta() meta: RequestMeta) {
+    return this.db.tx(p.tenantId, async (db) => {
+      await db.$executeRaw`SELECT 1 FROM "Order" WHERE "id" = ${id}::uuid FOR UPDATE`;
+      const o = await db.order.findUnique({ where: { id }, select: { branchId: true, status: true, referringDoctorId: true } });
+      if (!o || !can(a, 'orders.read', o.branchId)) throw AppError.notFound();
+      if (!can(a, 'orders.create', o.branchId)) throw AppError.forbidden('OUT_OF_SCOPE', 'مش مسموحلك تعدّل طلبات الفرع ده.');
+      if (o.status === 'CANCELLED') throw AppError.conflict('ORDER_CANCELLED', 'الطلب ده ملغي.');
+      if (b.doctorId) await assertDoctor(db, b.doctorId);
+      if (o.referringDoctorId !== b.doctorId) {
+        await db.order.update({ where: { id }, data: { referringDoctorId: b.doctorId } });
+        await this.audit.record(p.tenantId, { actorType: 'STAFF', actorId: p.userId, action: 'order.referring_doctor', entityType: 'Order', entityId: id, metadata: { from: o.referringDoctorId, to: b.doctorId }, meta }, db);
+      }
+      return orderDetail(db, id, a);
+    });
   }
 
   @Post(':id/cancel')
@@ -308,6 +332,7 @@ export async function orderDetail(db: TenantClient, id: string, a: Access) {
       id: true, orderNo: true, status: true, priority: true, source: true, clinicalNotes: true, currency: true, subtotal: true, discountTotal: true, total: true,
       createdAt: true, cancelledAt: true, cancelReason: true, branchId: true, createdById: true,
       appointment: { select: { id: true, appointmentNo: true, type: true } },
+      referringDoctor: { select: { id: true, doctorNo: true, fullNameAr: true, specialty: true } },
       branch: { select: { id: true, code: true, nameAr: true, nameEn: true, addressAr: true, phone: true } },
       patient: { select: { id: true, patientNo: true, fullNameAr: true, fullNameEn: true, sex: true, birthDate: true, phone: true } },
       orderItems: {
@@ -341,6 +366,7 @@ export async function orderDetail(db: TenantClient, id: string, a: Access) {
     createdAt: o.createdAt, cancelledAt: o.cancelledAt, cancelReason: o.cancelReason, createdBy: createdBy?.fullNameAr ?? null,
     branch: o.branch,
     appointment: o.appointment,
+    referringDoctor: o.referringDoctor,
     patient: { ...o.patient, birthDate: o.patient.birthDate ? o.patient.birthDate.toISOString().slice(0, 10) : null },
     subtotal: m(o.subtotal), discountTotal: m(o.discountTotal), total: m(o.total),
     items: items.map((i) => ({
@@ -359,6 +385,13 @@ export async function orderDetail(db: TenantClient, id: string, a: Access) {
         }
       : null,
   };
+}
+
+/** A referring doctor must be in this lab's directory and active. */
+async function assertDoctor(db: TenantClient, id: string) {
+  const d = await db.doctor.findUnique({ where: { id }, select: { isActive: true } });
+  if (!d) throw AppError.badRequest('DOCTOR_INVALID', 'الدكتور مش موجود في الدليل.');
+  if (!d.isActive) throw AppError.badRequest('DOCTOR_INACTIVE', 'الدكتور ده موقوف في الدليل.');
 }
 
 /**
