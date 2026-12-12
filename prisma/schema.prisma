@@ -1113,6 +1113,9 @@ model User {
   expensesCreated         Expense[]            @relation("ExpenseCreatedBy")
   expensesApproved        Expense[]            @relation("ExpenseApprovedBy")
   expensesPaid            Expense[]            @relation("ExpensePaidBy")
+  purchaseOrdersCreated   PurchaseOrder[]      @relation("PurchaseOrderCreatedBy")
+  purchaseOrdersApproved  PurchaseOrder[]      @relation("PurchaseOrderApprovedBy")
+  purchaseOrdersCancelled PurchaseOrder[]      @relation("PurchaseOrderCancelledBy")
   refundsRequested        Refund[]             @relation("RefundRequestedBy")
   refundsApproved         Refund[]             @relation("RefundApprovedBy")
   employee                Employee?
@@ -2408,13 +2411,13 @@ model CashSession {
   reviewNote     String?
   notes          String?
 
-  tenant   Tenant    @relation(fields: [tenantId], references: [id], onDelete: Restrict)
-  branch   Branch    @relation(fields: [tenantId, branchId], references: [tenantId, id], onDelete: Restrict)
-  openedBy User      @relation("CashOpenedBy", fields: [tenantId, openedById], references: [tenantId, id], onDelete: Restrict)
-  closedBy User?     @relation("CashClosedBy", fields: [tenantId, closedById], references: [tenantId, id], onDelete: Restrict)
-  reconciledBy User? @relation("CashReconciledBy", fields: [tenantId, reconciledById], references: [tenantId, id], onDelete: Restrict)
-  payments Payment[]
-  expenses Expense[]
+  tenant       Tenant    @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  branch       Branch    @relation(fields: [tenantId, branchId], references: [tenantId, id], onDelete: Restrict)
+  openedBy     User      @relation("CashOpenedBy", fields: [tenantId, openedById], references: [tenantId, id], onDelete: Restrict)
+  closedBy     User?     @relation("CashClosedBy", fields: [tenantId, closedById], references: [tenantId, id], onDelete: Restrict)
+  reconciledBy User?     @relation("CashReconciledBy", fields: [tenantId, reconciledById], references: [tenantId, id], onDelete: Restrict)
+  payments     Payment[]
+  expenses     Expense[]
 
   @@unique([tenantId, id])
   @@index([tenantId, branchId, openedAt])
@@ -2507,20 +2510,24 @@ model Expense {
   paymentReference String?
   /// Cash paid out of the branch drawer lowers the cash expected at closing.
   cashSessionId    String?        @db.Uuid
+  /// Set when the expense bills a received purchase order; one expense per order.
+  purchaseOrderId  String?        @db.Uuid
   createdAt        DateTime       @default(now())
 
-  tenant      Tenant          @relation(fields: [tenantId], references: [id], onDelete: Restrict)
-  branch      Branch          @relation(fields: [tenantId, branchId], references: [tenantId, id], onDelete: Restrict)
-  category    ExpenseCategory @relation(fields: [tenantId, categoryId], references: [tenantId, id], onDelete: Restrict)
-  supplier    Supplier?       @relation(fields: [tenantId, supplierId], references: [tenantId, id], onDelete: Restrict)
-  receiptFile StoredFile?     @relation(fields: [tenantId, receiptFileId], references: [tenantId, id], onDelete: Restrict)
-  createdBy   User            @relation("ExpenseCreatedBy", fields: [tenantId, createdById], references: [tenantId, id], onDelete: Restrict)
-  approvedBy  User?           @relation("ExpenseApprovedBy", fields: [tenantId, approvedById], references: [tenantId, id], onDelete: Restrict)
-  paidBy      User?           @relation("ExpensePaidBy", fields: [tenantId, paidById], references: [tenantId, id], onDelete: Restrict)
-  cashSession CashSession?    @relation(fields: [tenantId, cashSessionId], references: [tenantId, id], onDelete: Restrict)
+  tenant        Tenant          @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  branch        Branch          @relation(fields: [tenantId, branchId], references: [tenantId, id], onDelete: Restrict)
+  category      ExpenseCategory @relation(fields: [tenantId, categoryId], references: [tenantId, id], onDelete: Restrict)
+  supplier      Supplier?       @relation(fields: [tenantId, supplierId], references: [tenantId, id], onDelete: Restrict)
+  receiptFile   StoredFile?     @relation(fields: [tenantId, receiptFileId], references: [tenantId, id], onDelete: Restrict)
+  createdBy     User            @relation("ExpenseCreatedBy", fields: [tenantId, createdById], references: [tenantId, id], onDelete: Restrict)
+  approvedBy    User?           @relation("ExpenseApprovedBy", fields: [tenantId, approvedById], references: [tenantId, id], onDelete: Restrict)
+  paidBy        User?           @relation("ExpensePaidBy", fields: [tenantId, paidById], references: [tenantId, id], onDelete: Restrict)
+  cashSession   CashSession?    @relation(fields: [tenantId, cashSessionId], references: [tenantId, id], onDelete: Restrict)
+  purchaseOrder PurchaseOrder?  @relation(fields: [tenantId, purchaseOrderId], references: [tenantId, id], onDelete: Restrict)
 
   @@unique([tenantId, id])
   @@unique([tenantId, expenseNo])
+  @@unique([tenantId, purchaseOrderId])
   @@index([tenantId, branchId, status, incurredOn])
   @@index([tenantId, supplierId])
 }
@@ -2583,6 +2590,7 @@ model Warehouse {
   purchaseOrders     PurchaseOrder[]
 
   @@unique([tenantId, id])
+  @@unique([tenantId, branchId, name])
 }
 
 model InventoryItem {
@@ -2642,7 +2650,7 @@ model InventoryMovement {
   type        StockMovementType
   quantity    Decimal           @db.Decimal(14, 3)
   unitCost    Decimal?          @db.Decimal(14, 2)
-  refType     String? // PURCHASE_ORDER | SPECIMEN | TRANSFER | MANUAL
+  refType     String? // PURCHASE_ORDER | TRANSFER | MANUAL
   refId       String?           @db.Uuid
   reason      String?
   actorId     String            @db.Uuid
@@ -2659,28 +2667,39 @@ model InventoryMovement {
 }
 
 model PurchaseOrder {
-  id           String              @id @default(uuid(7)) @db.Uuid
-  tenantId     String              @db.Uuid
-  poNo         String
-  supplierId   String              @db.Uuid
-  warehouseId  String              @db.Uuid
-  status       PurchaseOrderStatus @default(DRAFT)
-  currency     String              @db.Char(3)
-  total        Decimal             @default(0) @db.Decimal(14, 2)
-  expectedAt   DateTime?           @db.Date
-  createdById  String              @db.Uuid
-  approvedById String?             @db.Uuid
-  approvedAt   DateTime?
-  createdAt    DateTime            @default(now())
+  id            String              @id @default(uuid(7)) @db.Uuid
+  tenantId      String              @db.Uuid
+  poNo          String
+  supplierId    String              @db.Uuid
+  warehouseId   String              @db.Uuid
+  status        PurchaseOrderStatus @default(DRAFT)
+  currency      String              @db.Char(3)
+  total         Decimal             @default(0) @db.Decimal(14, 2)
+  expectedAt    DateTime?           @db.Date
+  notes         String?
+  createdById   String              @db.Uuid
+  submittedAt   DateTime?
+  approvedById  String?             @db.Uuid
+  approvedAt    DateTime?
+  cancelledById String?             @db.Uuid
+  cancelledAt   DateTime?
+  cancelReason  String?
+  receivedAt    DateTime?
+  createdAt     DateTime            @default(now())
 
   tenant             Tenant              @relation(fields: [tenantId], references: [id], onDelete: Restrict)
   supplier           Supplier            @relation(fields: [tenantId, supplierId], references: [tenantId, id], onDelete: Restrict)
   warehouse          Warehouse           @relation(fields: [tenantId, warehouseId], references: [tenantId, id], onDelete: Restrict)
+  createdBy          User                @relation("PurchaseOrderCreatedBy", fields: [tenantId, createdById], references: [tenantId, id], onDelete: Restrict)
+  approvedBy         User?               @relation("PurchaseOrderApprovedBy", fields: [tenantId, approvedById], references: [tenantId, id], onDelete: Restrict)
+  cancelledBy        User?               @relation("PurchaseOrderCancelledBy", fields: [tenantId, cancelledById], references: [tenantId, id], onDelete: Restrict)
   supplierPayments   SupplierPayment[]
   purchaseOrderLines PurchaseOrderLine[]
+  expense            Expense?
 
   @@unique([tenantId, id])
   @@unique([tenantId, poNo])
+  @@index([tenantId, status])
 }
 
 model PurchaseOrderLine {

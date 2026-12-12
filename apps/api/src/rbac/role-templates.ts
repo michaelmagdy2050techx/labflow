@@ -43,7 +43,7 @@ export const ROLE_TEMPLATES: readonly RoleTemplate[] = [
       'doctors.read', 'doctors.stats', 'catalog.read', 'catalog.discounts', 'appointments.view', 'appointments.create', 'appointments.manage',
       'appointments.configure', 'homevisits.dispatch', 'orders.read', 'orders.create', 'orders.update', 'orders.cancel', 'specimens.read',
       'specimens.labels', 'specimens.collect', 'specimens.receive', 'reports.read', 'reports.manage', 'finance.view', 'finance.invoices.read',
-      'finance.invoices.manage', 'finance.payments.create', 'finance.refunds.request', 'finance.cash', 'finance.cash.review', 'finance.expenses.submit', 'inventory.view',
+      'finance.invoices.manage', 'finance.payments.create', 'finance.refunds.request', 'finance.cash', 'finance.cash.review', 'finance.expenses.submit', 'inventory.view', 'inventory.purchase.approve',
       'analytics.view', 'branches.read', 'branches.manage', 'employees.read', 'notifications.view', 'audit.view',
     ],
   },
@@ -107,7 +107,7 @@ export const ROLE_TEMPLATES: readonly RoleTemplate[] = [
       'dashboard.view', 'patients.read', 'doctors.read', 'doctors.contracts.read', 'doctors.stats', 'catalog.read', 'catalog.discounts',
       'appointments.view', 'orders.read', 'finance.view', 'finance.invoices.read', 'finance.invoices.manage', 'finance.payments.create',
       'finance.refunds.request', 'finance.refunds.approve', 'finance.cash', 'finance.cash.review', 'finance.expenses.submit', 'finance.expenses.approve',
-      'finance.suppliers', 'inventory.view', 'analytics.view', 'analytics.export', 'notifications.view', 'audit.view',
+      'finance.suppliers', 'inventory.view', 'inventory.purchase.approve', 'analytics.view', 'analytics.export', 'notifications.view', 'audit.view',
     ],
   },
   {

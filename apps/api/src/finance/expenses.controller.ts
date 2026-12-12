@@ -94,6 +94,7 @@ const expenseSelect = {
   approvedBy: person,
   paidBy: person,
   receiptFile: { select: { mime: true, fileName: true, sizeBytes: true } },
+  purchaseOrder: { select: { id: true, poNo: true } },
 } satisfies Prisma.ExpenseSelect;
 type ExpenseRow = Prisma.ExpenseGetPayload<{ select: typeof expenseSelect }>;
 

@@ -91,6 +91,7 @@ export const PERMISSIONS: readonly PermissionDef[] = [
   p('inventory.manage', 'إدارة المخزون', 'Manage inventory'),
   p('inventory.move', 'صرف وتحويل المخزون', 'Issue and transfer stock'),
   p('inventory.purchase', 'أوامر الشراء', 'Purchase orders'),
+  p('inventory.purchase.approve', 'اعتماد أوامر الشراء', 'Approve purchase orders'),
   p('inventory.suppliers', 'إدارة الموردين', 'Manage suppliers'),
 
   p('analytics.view', 'عرض التحليلات', 'View analytics'),
