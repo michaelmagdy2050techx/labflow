@@ -34,6 +34,8 @@ export interface LabContext {
   branches: BranchRef[];
   /** Optional plan modules the lab has, e.g. "module.inventory". */
   modules: string[];
+  /** The user is a home-collection collector with their own task list. */
+  collector: boolean;
   setup: { activeBranches: number; activeStaff: number; staffWithoutPassword: number };
 }
 
@@ -986,4 +988,141 @@ export interface PoPage {
   pageSize: number;
   total: number;
   counts: Partial<Record<PoStatus, number>>;
+}
+
+// ---- booking & home collection ----
+
+export type AppointmentStatus = "REQUESTED" | "CONFIRMED" | "CHECKED_IN" | "COMPLETED" | "CANCELLED" | "NO_SHOW";
+export const appointmentStatusLabel: Record<AppointmentStatus, string> = {
+  REQUESTED: "مستني تأكيد",
+  CONFIRMED: "محجوز",
+  CHECKED_IN: "حضر",
+  COMPLETED: "اتسجل طلبه",
+  CANCELLED: "ملغي",
+  NO_SHOW: "محضرش",
+};
+export const appointmentTone: Record<AppointmentStatus, "quiet" | "ok" | "warn" | "crit" | "info"> = {
+  REQUESTED: "warn",
+  CONFIRMED: "info",
+  CHECKED_IN: "ok",
+  COMPLETED: "quiet",
+  CANCELLED: "crit",
+  NO_SHOW: "crit",
+};
+export type VisitStatus = "REQUESTED" | "ASSIGNED" | "ACCEPTED" | "EN_ROUTE" | "ARRIVED" | "COLLECTED" | "DELIVERED_TO_LAB" | "CANCELLED" | "FAILED";
+export const visitStatusLabel: Record<VisitStatus, string> = {
+  REQUESTED: "مستنية توزيع",
+  ASSIGNED: "اتوزعت",
+  ACCEPTED: "المندوب وافق",
+  EN_ROUTE: "في الطريق",
+  ARRIVED: "وصل للمريض",
+  COLLECTED: "العينة اتسحبت",
+  DELIVERED_TO_LAB: "وصلت المعمل",
+  CANCELLED: "ملغية",
+  FAILED: "متمتش",
+};
+export const visitTone: Record<VisitStatus, "quiet" | "ok" | "warn" | "crit" | "info"> = {
+  REQUESTED: "warn",
+  ASSIGNED: "info",
+  ACCEPTED: "info",
+  EN_ROUTE: "info",
+  ARRIVED: "info",
+  COLLECTED: "ok",
+  DELIVERED_TO_LAB: "ok",
+  CANCELLED: "crit",
+  FAILED: "crit",
+};
+export const weekdayLabel = ["الأحد", "الاتنين", "التلات", "الأربع", "الخميس", "الجمعة", "السبت"];
+
+export interface Appointment {
+  id: string;
+  appointmentNo: string;
+  type: "BRANCH_VISIT" | "HOME_COLLECTION" | "WALK_IN";
+  source: "ONLINE" | "PATIENT_APP" | "PHONE" | "WALK_IN" | "DOCTOR_PORTAL";
+  status: AppointmentStatus;
+  date: string;
+  time: string;
+  endTime: string;
+  scheduledStart: string;
+  notes: string | null;
+  cancelReason: string | null;
+  checkedInAt: string | null;
+  branchId: string;
+  patient: { id: string; patientNo: string; fullNameAr: string; phone: string | null };
+  branch: { id: string; nameAr: string };
+  order: { id: string; orderNo: string; status: OrderStatus } | null;
+  homeVisit: {
+    id: string;
+    visitNo: string;
+    status: VisitStatus;
+    addressText: string;
+    addressNotes: string | null;
+    contactPhone: string;
+    latitude: string | null;
+    longitude: string | null;
+    travelFee: string;
+    failureReason: string | null;
+    zone: { id: string; nameAr: string };
+    collector: { id: string; user: { id: string; fullNameAr: string; phone: string | null } } | null;
+  } | null;
+}
+export interface AppointmentDay {
+  date: string;
+  items: Appointment[];
+  counts: Partial<Record<AppointmentStatus, number>>;
+}
+export interface Availability {
+  date: string;
+  open: boolean;
+  reason: string | null;
+  slotMinutes: number;
+  slots: { time: string; endTime: string; capacity: number; booked: number; left: number; past: boolean }[];
+}
+export interface WorkDay {
+  weekday: number;
+  opensAt: string;
+  closesAt: string;
+  slotMinutes: number;
+  capacityPerSlot: number;
+}
+export interface BranchHours {
+  branchId: string;
+  days: WorkDay[];
+  closures: { id: string; date: string; reasonAr: string | null }[];
+}
+export interface Zone {
+  id: string;
+  branchId: string;
+  nameAr: string;
+  nameEn: string;
+  districts: string[];
+  travelFee: string;
+  slotMinutes: number;
+  capacityPerSlot: number;
+  isActive: boolean;
+  branch: { id: string; nameAr: string };
+  hours: { weekday: number; opensAt: string; closesAt: string }[];
+  collectors: number;
+}
+export interface Collector {
+  id: string;
+  maxVisitsPerDay: number;
+  isAvailable: boolean;
+  vehicleType: string | null;
+  user: { id: string; fullNameAr: string; phone: string | null; isActive: boolean };
+  zones: { id: string; nameAr: string; branchId: string }[];
+  visitsToday?: number;
+}
+export interface DispatchBoard {
+  date: string;
+  items: Appointment[];
+  counts: Partial<Record<VisitStatus, number>>;
+  collectors: (Collector & { visitsToday: number })[];
+}
+export interface VisitEvent {
+  id: string;
+  status: VisitStatus;
+  note: string | null;
+  at: string;
+  by: string | null;
 }

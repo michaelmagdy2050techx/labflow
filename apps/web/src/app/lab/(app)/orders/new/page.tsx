@@ -3,13 +3,14 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
+import { PatientPicker } from "../patient-picker";
 import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { Money } from "@/components/lab";
 import { Button, Field, Input, Notice, Panel, Select, Textarea } from "@/components/ui";
 import { ApiError } from "@/lib/api";
 import { errorText, labApi, useLab, useLabMutation } from "../../../context";
 import { AMOUNT } from "../../catalog/hooks";
-import { ageText, can, currencyLabel, newKey, type OrderDetail, type Paged, type Patient, type Priority, priorityLabel } from "../../../model";
+import { type Appointment, can, currencyLabel, newKey, type OrderDetail, type Priority, priorityLabel } from "../../../model";
 import { type PriceList, type Quote, useBillingSettings } from "../hooks";
 
 type Item = { kind: "TEST" | "PACKAGE"; id: string; nameAr: string; code: string; price: string };
@@ -27,8 +28,17 @@ function NewOrder() {
   const router = useRouter();
   const cur = currencyLabel(c.lab.currency);
   const branches = c.branches.filter((b) => b.isActive && can(c.access, "orders.create", b.id));
-  const [patientId, setPatientId] = useState(useSearchParams().get("patientId") ?? "");
+  const params = useSearchParams();
+  const [patientId, setPatientId] = useState(params.get("patientId") ?? "");
   const [branchId, setBranchId] = useState(branches[0]?.id ?? "");
+  // registering the order from a booking: same patient and branch, and a home visit adds its travel fee
+  const [appointmentId, setAppointmentId] = useState(params.get("appointment") ?? "");
+  const booking = useQuery({ queryKey: ["appointments", appointmentId], queryFn: () => labApi.get<Appointment>(`/v1/appointments/${appointmentId}`), enabled: !!appointmentId });
+  useEffect(() => {
+    if (!booking.data) return;
+    setPatientId(booking.data.patient.id);
+    setBranchId(booking.data.branchId);
+  }, [booking.data]);
   const [items, setItems] = useState<Item[]>([]);
   const [priority, setPriority] = useState<Priority>("ROUTINE");
   const [source, setSource] = useState<"WALK_IN" | "PHONE">("WALK_IN");
@@ -48,6 +58,7 @@ function NewOrder() {
     source,
     clinicalNotes: notes.trim() || null,
     ...(discount ? { discount } : {}),
+    ...(appointmentId ? { appointmentId } : {}),
   };
   const bodyKey = JSON.stringify(body);
 
@@ -97,7 +108,24 @@ function NewOrder() {
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-[1fr_22rem]">
         <div className="min-w-0 space-y-4">
-          <PatientPicker id={patientId} onPick={setPatientId} />
+          {appointmentId && (
+            <Notice tone={booking.isError ? "crit" : "ok"}>
+              {booking.isError ? (
+                errorText(booking.error)
+              ) : booking.data ? (
+                <span data-testid="order-booking">
+                  الطلب ده من الحجز <bdi dir="ltr">{booking.data.appointmentNo}</bdi>
+                  {booking.data.homeVisit ? `، زيارة منزلية (${booking.data.homeVisit.zone.nameAr})` : ` في ${booking.data.branch.nameAr}`}. لما تسجله الحجز بيتقفل.
+                </span>
+              ) : (
+                "بنجيب الحجز…"
+              )}{" "}
+              <button type="button" className="underline" onClick={() => setAppointmentId("")}>
+                سجّل من غير الحجز
+              </button>
+            </Notice>
+          )}
+          <PatientPicker id={patientId} onPick={(id) => (setPatientId(id), setAppointmentId(""))} />
           <Panel title="التحاليل">
             <div className="space-y-3 p-4">
               {branches.length > 1 && (
@@ -211,6 +239,14 @@ function NewOrder() {
                       </dd>
                     </div>
                   )}
+                  {quote.data.travelFee && quote.data.travelFee !== "0.00" && (
+                    <div className="flex justify-between">
+                      <dt className="text-ink-2">منها رسوم الزيارة المنزلية</dt>
+                      <dd data-testid="order-travel-fee">
+                        <Money amount={quote.data.travelFee} currency={cur} />
+                      </dd>
+                    </div>
+                  )}
                   <div className="flex justify-between border-t border-line pt-2 text-base font-bold">
                     <dt>المطلوب</dt>
                     <dd data-testid="order-total">
@@ -239,84 +275,6 @@ function NewOrder() {
         </aside>
       </div>
     </div>
-  );
-}
-
-function PatientPicker({ id, onPick }: { id: string; onPick: (id: string) => void }) {
-  const [typed, setTyped] = useState("");
-  const [q, setQ] = useState("");
-  useEffect(() => {
-    const t = setTimeout(() => setQ(typed.trim()), 300);
-    return () => clearTimeout(t);
-  }, [typed]);
-  const chosen = useQuery({ queryKey: ["patient", id], queryFn: () => labApi.get<Patient>(`/v1/patients/${id}`), enabled: !!id });
-  const found = useQuery({
-    queryKey: ["patients", "pick", q],
-    queryFn: () => labApi.get<Paged<Patient>>(`/v1/patients?${new URLSearchParams({ q, pageSize: "8" })}`),
-    enabled: !id && q.length >= 2,
-  });
-
-  if (id) {
-    return (
-      <Panel title="المريض" actions={<Button className="px-2.5 py-1" onClick={() => onPick("")}>تغيير</Button>}>
-        <div className="p-4 text-sm">
-          {chosen.isPending ? (
-            <p className="text-ink-3">جاري التحميل…</p>
-          ) : chosen.isError ? (
-            <Notice>{errorText(chosen.error)}</Notice>
-          ) : (
-            <>
-              <p className="font-medium">{chosen.data.fullNameAr}</p>
-              <p className="text-ink-2">
-                <bdi dir="ltr" className="font-mono">
-                  {chosen.data.patientNo}
-                </bdi>
-                {" ، "}
-                {ageText(chosen.data.birthDate)}
-                {chosen.data.phone && (
-                  <>
-                    {" ، "}
-                    <bdi dir="ltr">{chosen.data.phone}</bdi>
-                  </>
-                )}
-              </p>
-            </>
-          )}
-        </div>
-      </Panel>
-    );
-  }
-  return (
-    <Panel title="المريض">
-      <div className="space-y-2 p-4">
-        <Field label="دوّر على المريض" hint="بالاسم أو الموبايل أو رقم المريض. لو جديد سجله من صفحة المرضى الأول.">
-          <Input type="search" value={typed} onChange={(e) => setTyped(e.target.value)} autoFocus />
-        </Field>
-        {found.data && (
-          <ul className="divide-y divide-line-2 rounded-md border border-line">
-            {found.data.items.length === 0 ? (
-              <li className="px-3 py-3 text-sm text-ink-3">
-                مفيش مريض بالبيانات دي.{" "}
-                <Link href="/patients" className="text-cobalt-ink hover:underline">
-                  سجّل مريض جديد
-                </Link>
-              </li>
-            ) : (
-              found.data.items.map((p) => (
-                <li key={p.id}>
-                  <button type="button" className="flex w-full items-center gap-3 px-3 py-2 text-start text-sm hover:bg-bench" onClick={() => onPick(p.id)}>
-                    <span className="flex-1 font-medium">{p.fullNameAr}</span>
-                    <bdi dir="ltr" className="text-xs text-ink-3">
-                      {p.phone ?? p.patientNo}
-                    </bdi>
-                  </button>
-                </li>
-              ))
-            )}
-          </ul>
-        )}
-      </div>
-    </Panel>
   );
 }
 

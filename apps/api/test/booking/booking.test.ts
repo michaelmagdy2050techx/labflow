@@ -154,6 +154,7 @@ describe('booking: hours, capacity, appointments and home collection', () => {
     const r = await bare.owner.post('/api/v1/appointments', { patientId: patient, type: 'HOME_COLLECTION', zoneId: patient, date: tomorrow, time: '09:00', address: { text: 'شارع التحرير 5', phone: '01055500077' } });
     expect(r.body.error.code).toBe('FEATURE_NOT_IN_PLAN');
     expect((await bare.owner.get('/api/v1/me/context')).body.modules).not.toContain('module.home_collection');
+    expect((await s.owner.get('/api/v1/me/context')).body.collector).toBe(false);
   });
 
   it('sets up zones and collectors', async () => {
@@ -177,6 +178,7 @@ describe('booking: hours, capacity, appointments and home collection', () => {
     expect(c1.status).toBe(201);
     profile = c1.body.id;
     expect((await s.owner.post('/api/v1/home-collection/collectors', { userId: collector.id, zoneIds: [zone], maxVisitsPerDay: 1 })).body.error.code).toBe('COLLECTOR_EXISTS');
+    expect((await collector.c.get('/api/v1/me/context')).body.collector).toBe(true);
     profile2 = (await s.owner.post('/api/v1/home-collection/collectors', { userId: collector2.id, zoneIds: [zone], maxVisitsPerDay: 5 })).body.id;
     // a zone of another lab cannot be used
     const foreign = (await other.owner.post('/api/v1/home-collection/zones', { ...body, branchId: other.branchA })).body.id;

@@ -57,6 +57,8 @@ export class ContextController {
         access: { owner: access.owner, global: access.global, byBranch: access.byBranch, requiresMfa: access.requiresMfa },
         branches,
         modules,
+        /** signed-in user is a home-collection collector (has their own task list) */
+        collector: modules.includes('module.home_collection') && !!(await db.collectorProfile.findFirst({ where: { userId: p.userId }, select: { id: true } })),
         setup: { activeBranches: counts[0], activeStaff: counts[1], staffWithoutPassword: counts[2] },
       };
     });

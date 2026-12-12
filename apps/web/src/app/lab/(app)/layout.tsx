@@ -13,9 +13,12 @@ const INACTIVE = new Set(["SUSPENDED", "CANCELLED", "PENDING_DELETION"]);
 
 /** Only pages that exist. Each shows when the user holds its permission somewhere; the API re-checks. */
 /** `permission`: any of them; `module`: only when the lab's plan includes it. */
-const nav: { href: string; label: string; permission?: string | string[]; module?: string; whileSuspended?: boolean }[] = [
+const nav: { href: string; label: string; permission?: string | string[]; module?: string; collector?: boolean; whileSuspended?: boolean }[] = [
   { href: "/", label: "الرئيسية", whileSuspended: true },
   { href: "/patients", label: "المرضى", permission: "patients.read" },
+  { href: "/my-visits", label: "زياراتي", collector: true },
+  { href: "/appointments", label: "المواعيد", permission: ["appointments.view", "appointments.create", "appointments.manage"] },
+  { href: "/home-visits", label: "الزيارات المنزلية", permission: ["homevisits.dispatch", "homevisits.configure"], module: "module.home_collection" },
   { href: "/orders", label: "الطلبات", permission: "orders.read" },
   { href: "/specimens", label: "العينات", permission: "specimens.read" },
   { href: "/worklist", label: "شغل المعمل", permission: "results.read" },
@@ -65,7 +68,7 @@ export default function LabShell({ children }: { children: ReactNode }) {
   const c = ctx.data;
   const suspended = INACTIVE.has(c.lab.status);
   const allowed = (p: string | string[] | undefined) => !p || [p].flat().some((k) => can(c.access, k));
-  const items = nav.filter((n) => allowed(n.permission) && (!n.module || c.modules.includes(n.module)) && (!suspended || n.whileSuspended));
+  const items = nav.filter((n) => (n.collector ? c.collector : allowed(n.permission)) && (!n.module || c.modules.includes(n.module)) && (!suspended || n.whileSuspended));
   const active = (href: string) => (href === "/" ? path === "/" : path === href || path.startsWith(`${href}/`));
 
   const logout = async () => {
