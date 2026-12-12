@@ -28,8 +28,10 @@ export class HttpExceptionFilter implements ExceptionFilter {
 
     if (exception instanceof HttpException) {
       const status = exception.getStatus();
+      // raised by the body parser before any handler runs, so it gets a user-facing message here
+      const message = status === HttpStatus.PAYLOAD_TOO_LARGE ? 'الملف أكبر من الحجم المسموح.' : exception.message;
       res.status(status).json({
-        error: { code: HttpStatus[status] ?? 'HTTP_ERROR', message: exception.message },
+        error: { code: HttpStatus[status] ?? 'HTTP_ERROR', message },
       });
       return;
     }

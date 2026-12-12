@@ -33,12 +33,12 @@ export async function seedLab(t: TestApp, limits: { branches: number; users: num
 export async function staffWith(
   t: TestApp,
   s: SeededLab,
-  opts: { roleKeys?: string[]; permissions?: string[]; branchIds?: string[] },
+  opts: { roleKeys?: string[]; permissions?: string[]; branchIds?: string[]; branchScoped?: boolean },
 ): Promise<{ c: HostClient; id: string }> {
   const roles = (await s.owner.get('/api/v1/roles')).body as { id: string; key: string }[];
   const roleIds = (opts.roleKeys ?? []).map((k) => roles.find((r) => r.key === k)!.id);
   if (opts.permissions) {
-    const r = await s.owner.post('/api/v1/roles', { nameAr: `دور ${randomInt(1e9)}`, nameEn: `Role ${randomInt(1e9)}`, branchScoped: false, permissions: opts.permissions });
+    const r = await s.owner.post('/api/v1/roles', { nameAr: `دور ${randomInt(1e9)}`, nameEn: `Role ${randomInt(1e9)}`, branchScoped: opts.branchScoped ?? false, permissions: opts.permissions });
     if (r.status !== 201) throw new Error(`role: ${JSON.stringify(r.body)}`);
     roleIds.push(r.body.id);
   }
