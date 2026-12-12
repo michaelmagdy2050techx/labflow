@@ -39,6 +39,8 @@ const CreateBody = z
     discount: z.object({ type: z.enum(['PERCENT', 'FIXED']), value: Amount, reason: z.string().trim().min(3, 'اكتب سبب الخصم').max(200) }).strict().optional(),
     /** what the screen showed; if prices changed meanwhile the order is refused instead of charging a different amount */
     expectedTotal: Amount.optional(),
+    /** the booking this order closes: a checked-in branch visit or a collected home visit (whose travel fee is added) */
+    appointmentId: z.uuid().optional(),
   })
   .strict();
 const ListQuery = z.object({
@@ -138,7 +140,10 @@ export class OrdersController {
     if (!can(a, 'orders.create', b.branchId)) throw AppError.forbidden('OUT_OF_SCOPE', 'مش مسموحلك تسجل طلبات في الفرع ده.');
     return this.db.read(p.tenantId, async (db) => {
       const priced = await this.price(db, a, b);
-      return { lines: priced.lines.map(({ children, ...l }) => ({ ...l, tests: children.length })), subtotal: priced.subtotal, discountTotal: priced.discount.total, total: priced.total };
+      return {
+        lines: priced.lines.map(({ children, ...l }) => ({ ...l, tests: children.length })), subtotal: priced.subtotal, discountTotal: priced.discount.total,
+        travelFee: priced.travelFee, total: priced.total,
+      };
     });
   }
 
@@ -160,6 +165,7 @@ export class OrdersController {
         if (!branch) throw AppError.badRequest('BRANCH_INVALID', 'الفرع مش موجود.');
         if (!branch.isActive) throw AppError.badRequest('BRANCH_INACTIVE', 'الفرع ده موقوف ومينفعش يتسجل عليه طلبات.');
 
+        if (b.appointmentId) await db.$executeRaw`SELECT 1 FROM "Appointment" WHERE "id" = ${b.appointmentId}::uuid FOR UPDATE`;
         const priced = await this.price(db, a, b);
         if (b.expectedTotal !== undefined && b.expectedTotal !== priced.total) {
           throw AppError.conflict('PRICE_CHANGED', 'الأسعار اتغيرت من ساعة ما فتحت الطلب. راجع الإجمالي الجديد.', { total: priced.total });
@@ -170,7 +176,8 @@ export class OrdersController {
         const orderNo = await nextNumber(db, p.tenantId, 'ORD', timeZone);
         const order = await db.order.create({
           data: {
-            tenantId: p.tenantId, orderNo, patientId: b.patientId, branchId: b.branchId, status: 'REGISTERED', priority: b.priority, source: b.source,
+            tenantId: p.tenantId, orderNo, patientId: b.patientId, branchId: b.branchId, status: 'REGISTERED', priority: b.priority, source: priced.appointment?.source ?? b.source,
+            appointmentId: priced.appointment?.id ?? null,
             clinicalNotes: b.clinicalNotes, currency, subtotal: priced.subtotal, discountTotal: priced.discount.total, total: priced.total, createdById: p.userId,
           },
           select: { id: true },
@@ -188,6 +195,9 @@ export class OrdersController {
             });
           }
         }
+        if (priced.appointment) {
+          await db.appointment.update({ where: { id: priced.appointment.id }, data: { status: 'COMPLETED', checkedInAt: priced.appointment.checkedInAt ?? new Date() } });
+        }
         const invoiceNo = await nextNumber(db, p.tenantId, 'INV', timeZone);
         const paid = new Decimal(priced.total).isZero();
         await db.invoice.create({
@@ -198,7 +208,9 @@ export class OrdersController {
               create: priced.lines.map((l, i) => ({
                 orderItemId: itemIds[i], description: l.nameAr, unitPrice: l.unitPrice, discount: priced.discount.perLine[i]!,
                 lineTotal: money(new Decimal(l.unitPrice).minus(priced.discount.perLine[i]!)),
-              })),
+              })).concat(
+                new Decimal(priced.travelFee).isZero() ? [] : [{ orderItemId: undefined, description: 'رسوم الزيارة المنزلية', unitPrice: priced.travelFee, discount: '0', lineTotal: priced.travelFee }],
+              ),
             },
           },
         });
@@ -206,7 +218,7 @@ export class OrdersController {
           p.tenantId,
           {
             actorType: 'STAFF', actorId: p.userId, action: 'order.create', entityType: 'Order', entityId: order.id,
-            metadata: { orderNo, total: priced.total, discount: b.discount ? { ...b.discount, amount: priced.discount.total } : null, items: priced.lines.length },
+            metadata: { orderNo, total: priced.total, appointmentId: priced.appointment?.id ?? null, discount: b.discount ? { ...b.discount, amount: priced.discount.total } : null, items: priced.lines.length },
             meta,
           },
           db,
@@ -247,7 +259,12 @@ export class OrdersController {
         throw new AppError(403, 'DISCOUNT_LIMIT', limit.isZero() ? 'الخصم محتاج صلاحية الخصومات.' : `أقصى خصم مسموحلك ${limit.toString()}% من قيمة الطلب.`, { limitPercent: limit.toString() });
       }
     }
-    return { lines, subtotal, discount, total: money(new Decimal(subtotal).minus(discount.total)) };
+    const apt = b.appointmentId ? await bookingFor(db, b) : null;
+    const travelFee = money(apt?.homeVisit?.travelFee.toString() ?? '0');
+    return {
+      lines, subtotal: money(new Decimal(subtotal).plus(travelFee)), discount, travelFee, appointment: apt,
+      total: money(new Decimal(subtotal).minus(discount.total).plus(travelFee)),
+    };
   }
 
   /** Counts the order against the monthly plan limit (with a small buffer). Returns true when over the limit. */
@@ -290,6 +307,7 @@ export async function orderDetail(db: TenantClient, id: string, a: Access) {
     select: {
       id: true, orderNo: true, status: true, priority: true, source: true, clinicalNotes: true, currency: true, subtotal: true, discountTotal: true, total: true,
       createdAt: true, cancelledAt: true, cancelReason: true, branchId: true, createdById: true,
+      appointment: { select: { id: true, appointmentNo: true, type: true } },
       branch: { select: { id: true, code: true, nameAr: true, nameEn: true, addressAr: true, phone: true } },
       patient: { select: { id: true, patientNo: true, fullNameAr: true, fullNameEn: true, sex: true, birthDate: true, phone: true } },
       orderItems: {
@@ -322,6 +340,7 @@ export async function orderDetail(db: TenantClient, id: string, a: Access) {
     id: o.id, orderNo: o.orderNo, status: o.status, priority: o.priority, source: o.source, clinicalNotes: o.clinicalNotes, currency: o.currency,
     createdAt: o.createdAt, cancelledAt: o.cancelledAt, cancelReason: o.cancelReason, createdBy: createdBy?.fullNameAr ?? null,
     branch: o.branch,
+    appointment: o.appointment,
     patient: { ...o.patient, birthDate: o.patient.birthDate ? o.patient.birthDate.toISOString().slice(0, 10) : null },
     subtotal: m(o.subtotal), discountTotal: m(o.discountTotal), total: m(o.total),
     items: items.map((i) => ({
@@ -340,4 +359,23 @@ export async function orderDetail(db: TenantClient, id: string, a: Access) {
         }
       : null,
   };
+}
+
+/**
+ * The booking an order is registered from. It must be for the same patient and branch, still open (a branch visit
+ * booked or checked in, a home visit whose sample was collected), and not already used by another order.
+ */
+async function bookingFor(db: TenantClient, b: { appointmentId?: string; patientId: string; branchId: string }) {
+  const apt = await db.appointment.findUnique({
+    where: { id: b.appointmentId! },
+    select: { id: true, type: true, status: true, source: true, patientId: true, branchId: true, checkedInAt: true, order: { select: { orderNo: true } }, homeVisit: { select: { status: true, travelFee: true } } },
+  });
+  if (!apt || apt.patientId !== b.patientId || apt.branchId !== b.branchId) throw AppError.badRequest('APPOINTMENT_INVALID', 'الميعاد ده مش لنفس المريض والفرع.');
+  if (apt.order) throw AppError.conflict('APPOINTMENT_HAS_ORDER', `الميعاد ده اتسجل عليه طلب بالفعل (${apt.order.orderNo}).`);
+  const open =
+    apt.type === 'HOME_COLLECTION'
+      ? apt.status === 'CHECKED_IN' && (apt.homeVisit?.status === 'COLLECTED' || apt.homeVisit?.status === 'DELIVERED_TO_LAB')
+      : ['REQUESTED', 'CONFIRMED', 'CHECKED_IN'].includes(apt.status);
+  if (!open) throw AppError.conflict('APPOINTMENT_NOT_OPEN', apt.type === 'HOME_COLLECTION' ? 'العينة لسه متسحبتش في الزيارة دي.' : 'الميعاد ده مش مفتوح.');
+  return apt;
 }
