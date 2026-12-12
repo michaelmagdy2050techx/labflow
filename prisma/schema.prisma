@@ -191,6 +191,8 @@ enum ConsentType {
   MARKETING_MESSAGES
   DOCTOR_ACCESS
   RESEARCH_ANONYMIZED
+  /// messages that results are ready (a link only, never results)
+  RESULT_MESSAGES
 }
 
 enum ContractStatus {

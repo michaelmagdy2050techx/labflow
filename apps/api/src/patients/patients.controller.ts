@@ -11,7 +11,9 @@ import { Meta, type RequestMeta } from '../common/request-meta.js';
 import { nextSequence } from '../common/sequence.js';
 import { ZodPipe } from '../common/zod.pipe.js';
 import { type TenantClient, TenantDb } from '../database/tenant-db.service.js';
-import { RequirePermission } from '../rbac/permission.guard.js';
+import { type ConsentKind, recordConsent } from '../consents/consents.js';
+import { CurrentAccess, RequirePermission } from '../rbac/permission.guard.js';
+import { type Access, can } from '../rbac/rbac.service.js';
 import { TenantRoute } from '../tenancy/surface.js';
 
 const text = (max: number) =>
@@ -58,7 +60,17 @@ const PatientFields = {
   addressText: text(400),
   preferredBranchId: z.uuid().nullable().optional().transform((v) => v ?? null),
 };
-const CreateBody = z.object({ ...PatientFields, confirmDuplicate: z.boolean().default(false) }).strict();
+/** What the patient agreed to at registration. Only agreements: a refusal needs no box ticked. */
+const InitialConsents = z
+  .object({
+    dataProcessing: z.boolean().default(false),
+    resultMessages: z.boolean().default(false),
+    marketing: z.boolean().default(false),
+    /** the privacy policy version shown at the desk */
+    policyVersion: z.string().trim().max(20).optional(),
+  })
+  .strict();
+const CreateBody = z.object({ ...PatientFields, confirmDuplicate: z.boolean().default(false), consents: InitialConsents.optional() }).strict();
 const PatchBody = z.object(PatientFields).partial().strict();
 const SearchQuery = z.object({
   q: z.string().trim().max(100).default(''),
@@ -155,8 +167,12 @@ export class PatientsController {
    */
   @Post()
   @RequirePermission('patients.create')
-  async create(@CurrentStaff() p: StaffPrincipal, @Body(new ZodPipe(CreateBody)) b: z.output<typeof CreateBody>, @Meta() meta: RequestMeta) {
-    const { confirmDuplicate, ...data } = b;
+  async create(@CurrentStaff() p: StaffPrincipal, @CurrentAccess() a: Access, @Body(new ZodPipe(CreateBody)) b: z.output<typeof CreateBody>, @Meta() meta: RequestMeta) {
+    const { confirmDuplicate, consents, ...data } = b;
+    const agreed: ConsentKind[] = consents
+      ? [...(consents.dataProcessing ? (['DATA_PROCESSING'] as const) : []), ...(consents.resultMessages ? (['RESULT_MESSAGES'] as const) : []), ...(consents.marketing ? (['MARKETING_MESSAGES'] as const) : [])]
+      : [];
+    if (agreed.length && !can(a, 'patients.consents')) throw AppError.forbidden('PERMISSION_DENIED', 'مش مسموحلك تسجل موافقات المرضى. سجّل المريض من غير الموافقات، أو كلّم مدير المعمل.');
     const row = await this.db.tx(p.tenantId, async (db) => {
       if (data.preferredBranchId) await assertBranch(db, data.preferredBranchId);
       if (!confirmDuplicate) {
@@ -166,6 +182,9 @@ export class PatientsController {
       const n = await nextSequence(db, p.tenantId, 'PATIENT');
       const created = await db.patient.create({ data: { tenantId: p.tenantId, ...data, patientNo: `P-${n.toString().padStart(6, '0')}`, createdById: p.userId }, select });
       await this.audit.record(p.tenantId, { actorType: 'STAFF', actorId: p.userId, action: 'patient.create', entityType: 'Patient', entityId: created.id, metadata: { duplicateConfirmed: confirmDuplicate }, meta }, db);
+      for (const type of agreed) {
+        await recordConsent(db, this.audit, p.tenantId, created.id, { type, granted: true, policyVersion: consents?.policyVersion }, { type: 'STAFF', id: p.userId }, meta);
+      }
       return created;
     });
     return out(row);

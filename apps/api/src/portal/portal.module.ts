@@ -5,6 +5,7 @@ import { EntitlementsModule } from '../entitlements/entitlements.module.js';
 import { PortalLinksController } from './link-requests.controller.js';
 import { PatientGuard, PatientSessions } from './patient-session.js';
 import { PortalInvoicesController } from './portal-invoices.controller.js';
+import { PortalConsentsController } from './portal-consents.controller.js';
 import { PortalController } from './portal.controller.js';
 import { PublicBookingController } from './public-booking.controller.js';
 
@@ -14,7 +15,7 @@ import { PublicBookingController } from './public-booking.controller.js';
  */
 @Module({
   imports: [AuthModule, EntitlementsModule],
-  controllers: [PublicBookingController, PortalController, PortalInvoicesController, PortalLinksController],
+  controllers: [PublicBookingController, PortalController, PortalInvoicesController, PortalConsentsController, PortalLinksController],
   providers: [PatientSessions, PatientGuard, IdempotencyService],
 })
 export class PortalModule {}

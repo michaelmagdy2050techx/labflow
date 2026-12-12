@@ -82,6 +82,7 @@ Legend for the **Auth** column: `public` (tenant host, no login) · `patient` ·
 | POST | `/public/track/otp` · `/public/track/verify` | public |
 | POST | `/public/report-links/{token}/otp` · `/verify` | public |
 | GET | `/public/verify/{code}` (report authenticity, no values) | public |
+| GET | `/public/privacy-policy` (the lab's privacy policy in force, or `null`) | public (tenant host) |
 | POST | `/webhooks/{provider}/{integrationId}` (WhatsApp status, payment callbacks) | signature-verified |
 
 ## 5. Tenant administration
@@ -110,7 +111,10 @@ Legend for the **Auth** column: `public` (tenant host, no login) · `patient` ·
 | GET/PUT | `/patients/{id}/medical-profile` | staff:patients.medical |
 | GET/POST | `/patients/{id}/notes` | staff:patients.notes.read / write |
 | GET/POST | `/patients/{id}/family` · DELETE `/patients/{id}/family/{patientId}` | staff:patients.update |
-| GET/POST | `/patients/{id}/consents` | staff:patients.consents |
+| GET | `/patients/{id}/consents` (privacy policy, result messages, offers: state incl. never decided; doctor access per doctor; history with who recorded each decision) | staff:patients.read |
+| POST | `/patients/{id}/consents` `{type, granted, doctorId?, expiresOn?, policyVersion?}`: a new append-only entry, `changed: false` when nothing changes | staff:patients.consents |
+| GET | `/privacy-policy` · `/privacy-policy/versions/{version}` | staff:patients.read or settings.manage |
+| POST | `/privacy-policy` `{content}`: publishes the next numbered version | staff:settings.manage |
 | POST | `/patients/{id}/merge` (duplicate merge, audited) | staff:patients.merge |
 | GET/POST | `/data-requests` · `/{id}/complete` · `/{id}/reject` | staff:privacy.manage |
 | GET/POST/PATCH | `/doctors` · `/{id}` · `/{id}/portal-access` | staff:doctors.* |
@@ -187,6 +191,7 @@ Built so far on the lab's host, behind `module.online_booking`. The session is t
 | GET/POST | `/portal/bookings` · POST `/portal/bookings/{id}/reschedule` · `/portal/bookings/{id}/cancel` | Re-priced on the server; the lab's notice and open-booking rules apply |
 | GET | `/portal/results` · `/portal/results/{orderId}` | Released, non-revoked reports of linked people; each view is audited |
 | GET | `/portal/invoices` · `/portal/invoices/{id}` | Read-only bills: lines, payments that took money, processed refunds, what is still owed. No staff names, card references or the lab's reasons |
+| GET/POST | `/portal/consents` | Consents of the people on the account. Agreeing to the privacy policy needs the version read; doctor access can only be stopped here (granted at the lab) |
 
 Records the lab already holds under the account's email are **not** linked at sign-in. Sign-in files one request per
 record, and the record stays hidden from the account until staff approve it:
@@ -197,7 +202,7 @@ record, and the record stays hidden from the account until staff approve it:
 | POST | `/portal-links/{id}/approve` (relation to the account holder) · `/portal-links/{id}/reject` (also unlinks an approved record) | staff:patients.update |
 
 Planned, not built yet: removing family members, home-visit tracking, trends, report PDF download, online payment
-(`/invoices/{id}/pay`, needs a payment gateway account), consents, doctor access, data export and erasure, notification
+(`/invoices/{id}/pay`, needs a payment gateway account), doctor access to results (consents are recorded already), data export and erasure, notification
 settings and push devices.
 
 ## 11. Doctor portal (doctor token)

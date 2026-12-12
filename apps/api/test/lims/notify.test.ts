@@ -18,8 +18,12 @@ describe('patient result notices, result links and report verification', () => {
   let reviewer: HostClient;
   let glu: string;
 
+  /** a patient who agreed at registration to be told when results are ready */
   const newPatient = async (email: string | null) =>
-    (await s.owner.post('/api/v1/patients', { fullNameAr: 'سلمى عادل فهمي', sex: 'FEMALE', birthDate: '1988-04-12', phone: `010${String(Date.now()).slice(-8)}`, ...(email ? { email } : {}) })).body.id as string;
+    (await s.owner.post('/api/v1/patients', {
+      fullNameAr: 'سلمى عادل فهمي', sex: 'FEMALE', birthDate: '1988-04-12', phone: `010${String(Date.now()).slice(-8)}`, ...(email ? { email } : {}),
+      consents: { resultMessages: true },
+    })).body.id as string;
 
   /** an order with one glucose result, entered and approved, ready to release */
   const approvedOrder = async (patientId: string, value = '95') => {

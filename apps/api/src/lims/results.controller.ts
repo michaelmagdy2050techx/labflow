@@ -10,6 +10,7 @@ import { AppError } from '../common/app-error.js';
 import { money } from '../common/money.js';
 import { Meta, type RequestMeta } from '../common/request-meta.js';
 import { ZodPipe } from '../common/zod.pipe.js';
+import { messagesAllowed } from '../consents/consents.js';
 import { type TenantClient, TenantDb } from '../database/tenant-db.service.js';
 import { CurrentAccess, RequirePermission } from '../rbac/permission.guard.js';
 import { type Access, branchesWith, can } from '../rbac/rbac.service.js';
@@ -17,7 +18,7 @@ import { TenantRoute } from '../tenancy/surface.js';
 import { approvedRanges, AT_LAB, canSeeOrder, patientAt, recomputeCalculated, syncOrder } from './lifecycle.js';
 import { loadReport } from './report-data.js';
 import { newVerificationCode } from './report-verify.controller.js';
-import { maskEmail, type NoticeOutcome, type PreparedNotice, ResultNotifyService } from './result-notify.service.js';
+import { maskEmail, noConsent, type NoticeOutcome, type PreparedNotice, ResultNotifyService } from './result-notify.service.js';
 import { publicHost } from '../common/public-host.js';
 import { dec, person, resultOut, resultSelect, sortResults } from './result-shape.js';
 import { isCriticalFlag, numericFlag, pickRange, type RangeRow, rangeText } from './reference.js';
@@ -160,7 +161,8 @@ export class ResultsController {
       if (!o || !can(a, 'reports.manage', o.branchId)) throw AppError.notFound();
       if (o.status === 'CANCELLED') throw AppError.conflict('ORDER_CANCELLED', 'الطلب ملغي.');
       const n = await this.notices.prepare(db, p.tenantId, id, publicHost(req), 'result_ready');
-      if (!n) throw AppError.conflict('NO_EMAIL', 'المريض ملوش إيميل متسجل. ضيفه من صفحة المريض وابعت تاني.');
+      if (n === 'NO_CONSENT') throw noConsent();
+      if (n === 'NO_EMAIL') throw AppError.conflict('NO_EMAIL', 'المريض ملوش إيميل متسجل. ضيفه من صفحة المريض وابعت تاني.');
       await this.audit.record(p.tenantId, { actorType: 'STAFF', actorId: p.userId, action: 'report.notify', entityType: 'Order', entityId: id, metadata: { notificationId: n.notificationId }, meta }, db);
       return n;
     });
@@ -216,10 +218,13 @@ export class ResultsController {
   @RequirePermission('reports.manage')
   async patientNoticeList(@CurrentStaff() p: StaffPrincipal, @CurrentAccess() a: Access, @Param('id', ParseUUIDPipe) id: string) {
     return this.db.read(p.tenantId, async (db) => {
-      const o = await db.order.findUnique({ where: { id }, select: { branchId: true, patient: { select: { email: true, phone: true } } } });
+      const o = await db.order.findUnique({ where: { id }, select: { branchId: true, patient: { select: { id: true, email: true, phone: true } } } });
       if (!o || !can(a, 'reports.manage', o.branchId)) throw AppError.notFound();
       const released = await db.report.count({ where: { orderId: id, status: { not: 'REVOKED' } } });
-      return { released: released > 0, email: o.patient.email ? maskEmail(o.patient.email) : null, hasPhone: !!o.patient.phone, notifications: await this.patientNotices(db, id) };
+      return {
+        released: released > 0, patientId: o.patient.id, messagesAllowed: await messagesAllowed(db, o.patient.id),
+        email: o.patient.email ? maskEmail(o.patient.email) : null, hasPhone: !!o.patient.phone, notifications: await this.patientNotices(db, id),
+      };
     });
   }
 
@@ -375,9 +380,9 @@ export class ResultsController {
     }));
   }
 
-  /** After the commit: email the patient (if asked and possible), then answer with the sheet and what happened. */
-  private async afterRelease(p: StaffPrincipal, a: Access, orderId: string, notice: PreparedNotice | null | undefined) {
-    const outcome: NoticeOutcome | null = notice === undefined ? null : notice === null ? 'NO_EMAIL' : await this.notices.deliver(p.tenantId, notice);
+  /** After the commit: email the patient (if asked, allowed and possible), then answer with the sheet and what happened. */
+  private async afterRelease(p: StaffPrincipal, a: Access, orderId: string, notice: PreparedNotice | 'NO_CONSENT' | 'NO_EMAIL' | undefined) {
+    const outcome: NoticeOutcome | null = notice === undefined ? null : typeof notice === 'string' ? notice : await this.notices.deliver(p.tenantId, notice);
     return this.db.read(p.tenantId, (db) => this.orderSheet(db, orderId, a, { notice: outcome }));
   }
 
@@ -455,8 +460,13 @@ export class ResultsController {
     }
     const { patient, ...order } = o;
     const { email, ...who } = patient;
+    const allowed = await messagesAllowed(db, patient.id);
     return {
-      order: { ...order, patient: { ...who, birthDate: patient.birthDate?.toISOString().slice(0, 10) ?? null, email: email ? maskEmail(email) : null }, balanceDue: inv ? money(inv.balanceDue.toString()) : '0.00' },
+      order: {
+        ...order,
+        patient: { ...who, birthDate: patient.birthDate?.toISOString().slice(0, 10) ?? null, email: email ? maskEmail(email) : null, messagesAllowed: allowed },
+        balanceDue: inv ? money(inv.balanceDue.toString()) : '0.00',
+      },
       reports,
       notifications,
       ...extra,

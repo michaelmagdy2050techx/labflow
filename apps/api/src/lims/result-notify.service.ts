@@ -3,6 +3,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import type { Env } from '../config/env.js';
 import { InjectEnv } from '../config/config.module.js';
 import { AppError } from '../common/app-error.js';
+import { messagesAllowed } from '../consents/consents.js';
 import { SecretBox, tenantScope } from '../crypto/secret-box.js';
 import { type TenantClient, TenantDb } from '../database/tenant-db.service.js';
 import { Mailer } from '../messaging/mailer.js';
@@ -39,7 +40,11 @@ export interface PreparedNotice {
   kind: NoticeKind;
 }
 
-export type NoticeOutcome = 'SENT' | 'FAILED' | 'NO_EMAIL';
+/** NO_CONSENT: the patient has not agreed to result messages, so nothing was written or sent. */
+export type NoticeOutcome = 'SENT' | 'FAILED' | 'NO_EMAIL' | 'NO_CONSENT';
+
+export const noConsent = (): AppError =>
+  AppError.conflict('NO_CONSENT', 'المريض مش موافق إن المعمل يبعتله رسايل بالنتايج. لو وافق، سجّل موافقته الأول من صفحة المريض.');
 
 /** a***@example.com: enough for the patient to recognise the address, not enough to harvest it */
 export function maskEmail(email: string): string {
@@ -74,10 +79,14 @@ export class ResultNotifyService {
     return createHmac('sha256', this.key).update(secret).digest('base64url');
   }
 
-  /** Writes the link and the outbound message for the order's current report. Null when the patient has no email. */
-  async prepare(db: TenantClient, tenantId: string, orderId: string, host: string, kind: NoticeKind): Promise<PreparedNotice | null> {
+  /**
+   * Writes the link and the outbound message for the order's current report. Writes nothing when the patient has not
+   * agreed to result messages (NO_CONSENT, checked first: adding an email would not help) or has no email (NO_EMAIL).
+   */
+  async prepare(db: TenantClient, tenantId: string, orderId: string, host: string, kind: NoticeKind): Promise<PreparedNotice | 'NO_CONSENT' | 'NO_EMAIL'> {
     const o = await db.order.findUniqueOrThrow({ where: { id: orderId }, select: { orderNo: true, patient: { select: { id: true, email: true, fullNameAr: true } } } });
-    if (!o.patient.email) return null;
+    if (!(await messagesAllowed(db, o.patient.id))) return 'NO_CONSENT';
+    if (!o.patient.email) return 'NO_EMAIL';
     const report = await db.report.findFirst({ where: { orderId, status: { not: 'REVOKED' } }, orderBy: { version: 'desc' }, select: { id: true, version: true } });
     if (!report) throw AppError.notFound('REPORT_NONE', 'لسه مفيش نتايج اتصدرت للطلب ده.');
     const link = await this.newLink(db, tenantId, orderId, report.id, host);
@@ -94,10 +103,12 @@ export class ResultNotifyService {
 
   /**
    * A link for the lab to hand over itself, for patients without email: it opens with the code printed on
-   * the receipt. Cancels earlier links like any new link, and is recorded among the patient's messages.
+   * the receipt. Cancels earlier links like any new link, and is recorded among the patient's messages. It is a message
+   * from the lab like any other, so it needs the patient's consent to result messages.
    */
   async manualLink(db: TenantClient, tenantId: string, orderId: string, host: string): Promise<ManualLink> {
     const o = await db.order.findUniqueOrThrow({ where: { id: orderId }, select: { orderNo: true, patient: { select: { id: true, fullNameAr: true, phone: true } } } });
+    if (!(await messagesAllowed(db, o.patient.id))) throw noConsent();
     const report = await db.report.findFirst({ where: { orderId, status: { not: 'REVOKED' } }, orderBy: { version: 'desc' }, select: { id: true, version: true } });
     if (!report) throw AppError.notFound('REPORT_NONE', 'لسه مفيش نتايج اتصدرت للطلب ده.');
     await this.accessCode(db, tenantId, orderId); // so the receipt the patient holds can open it

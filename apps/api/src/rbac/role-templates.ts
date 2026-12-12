@@ -40,7 +40,7 @@ export const ROLE_TEMPLATES: readonly RoleTemplate[] = [
     mfa: true,
     permissions: [
       'dashboard.view', 'patients.read', 'patients.create', 'patients.update', 'patients.medical', 'patients.notes.read', 'patients.notes.write',
-      'doctors.read', 'doctors.stats', 'catalog.read', 'catalog.discounts', 'appointments.view', 'appointments.create', 'appointments.manage',
+      'patients.consents', 'doctors.read', 'doctors.stats', 'catalog.read', 'catalog.discounts', 'appointments.view', 'appointments.create', 'appointments.manage',
       'appointments.configure', 'homevisits.dispatch', 'orders.read', 'orders.create', 'orders.update', 'orders.cancel', 'specimens.read',
       'specimens.labels', 'specimens.collect', 'specimens.receive', 'reports.read', 'reports.manage', 'finance.view', 'finance.invoices.read',
       'finance.invoices.manage', 'finance.payments.create', 'finance.refunds.request', 'finance.cash', 'finance.cash.review', 'finance.expenses.submit', 'inventory.view', 'inventory.purchase.approve',
@@ -54,9 +54,9 @@ export const ROLE_TEMPLATES: readonly RoleTemplate[] = [
     branchScoped: true,
     mfa: false,
     permissions: [
-      'dashboard.view', 'patients.read', 'patients.create', 'patients.update', 'patients.notes.read', 'patients.notes.write', 'doctors.read',
-      'catalog.read', 'appointments.view', 'appointments.create', 'appointments.manage', 'homevisits.dispatch', 'orders.read', 'orders.create',
-      'orders.update', 'specimens.read', 'specimens.labels', 'specimens.collect', 'reports.manage', 'finance.invoices.read',
+      'dashboard.view', 'patients.read', 'patients.create', 'patients.update', 'patients.notes.read', 'patients.notes.write', 'patients.consents',
+      'doctors.read', 'catalog.read', 'appointments.view', 'appointments.create', 'appointments.manage', 'homevisits.dispatch', 'orders.read',
+      'orders.create', 'orders.update', 'specimens.read', 'specimens.labels', 'specimens.collect', 'reports.manage', 'finance.invoices.read',
       'finance.invoices.manage', 'finance.payments.create', 'finance.refunds.request', 'finance.cash', 'notifications.view',
     ],
   },
@@ -125,9 +125,9 @@ export const ROLE_TEMPLATES: readonly RoleTemplate[] = [
     branchScoped: true,
     mfa: false,
     permissions: [
-      'dashboard.view', 'patients.read', 'patients.create', 'patients.update', 'patients.notes.read', 'patients.notes.write', 'doctors.read',
-      'catalog.read', 'appointments.view', 'appointments.create', 'appointments.manage', 'homevisits.dispatch', 'orders.read', 'orders.create',
-      'reports.manage', 'finance.invoices.read', 'notifications.view',
+      'dashboard.view', 'patients.read', 'patients.create', 'patients.update', 'patients.notes.read', 'patients.notes.write', 'patients.consents',
+      'doctors.read', 'catalog.read', 'appointments.view', 'appointments.create', 'appointments.manage', 'homevisits.dispatch', 'orders.read',
+      'orders.create', 'reports.manage', 'finance.invoices.read', 'notifications.view',
     ],
   },
   {
