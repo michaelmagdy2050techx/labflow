@@ -88,8 +88,8 @@ export function createApi(refreshPath: string | null) {
     put: <T = void>(path: string, body: unknown) => call<T>("PUT", path, body),
     patch: <T = void>(path: string, body: unknown) => call<T>("PATCH", path, body),
     delete: <T = void>(path: string) => call<T>("DELETE", path),
-    /** Sends a file (image or PDF) as the body of a PUT. */
-    upload: <T = void>(path: string, file: File) => call<T>("PUT", path, file),
+    /** Sends a file (image or PDF) as the raw request body: PUT replaces an attachment, POST adds one. */
+    upload: <T = void>(path: string, file: File, method: "PUT" | "POST" = "PUT") => call<T>(method, path, file),
   };
 }
 

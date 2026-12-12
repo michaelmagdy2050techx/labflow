@@ -10,12 +10,14 @@ import { Button, Field, Input, Notice, Panel, Select, Textarea } from "@/compone
 import { ApiError } from "@/lib/api";
 import { errorText, labApi, useLab, useLabMutation } from "../../../context";
 import { AMOUNT, piastres } from "../../catalog/hooks";
+import { DoctorPicker, type Picked as PickedDoctor } from "../../doctors/shared";
 import { PatientNotices } from "../../results/notices";
 import { OrderSpecimensPanel } from "../../specimens/order-panel";
 import {
   ageText,
   can,
   currencyLabel,
+  drName,
   fmtDate,
   invoiceStatusLabel,
   invoiceTone,
@@ -46,6 +48,7 @@ function Order() {
   const order = useQuery({ queryKey: ["order", id], queryFn: () => labApi.get<OrderDetail>(`/v1/orders/${id}`) });
   const [cancelling, setCancelling] = useState(false);
   const [refunding, setRefunding] = useState<Payment | null>(null);
+  const [referral, setReferral] = useState(false);
 
   if (order.isPending) return <p className="text-sm text-ink-3">جاري التحميل…</p>;
   if (order.isError)
@@ -64,6 +67,8 @@ function Order() {
   const canPay = inv && (inv.status === "ISSUED" || inv.status === "PARTIALLY_PAID") && can(c.access, "finance.payments.create", b);
   const canCancel = o.status === "REGISTERED" && can(c.access, "orders.cancel", b);
   const canRefund = inv && (inv.status === "VOID" || inv.status === "REFUNDED") && can(c.access, "finance.refunds.request", b);
+  const readsDoctors = can(c.access, "doctors.read") || can(c.access, "doctors.manage");
+  const canRefer = o.status !== "CANCELLED" && readsDoctors && can(c.access, "orders.create", b);
 
   return (
     <div className="mx-auto max-w-5xl space-y-4">
@@ -135,6 +140,27 @@ function Order() {
                   </>
                 )}
               </p>
+              {(o.referringDoctor || canRefer) && (
+                <p className="mt-2 flex flex-wrap items-center gap-2 text-ink-2" data-testid="order-doctor">
+                  <span>الدكتور المحوّل:</span>
+                  {o.referringDoctor ? (
+                    readsDoctors ? (
+                      <Link href={`/doctors/${o.referringDoctor.id}`} className="font-medium text-cobalt-ink hover:underline">
+                        {drName(o.referringDoctor.fullNameAr)}
+                      </Link>
+                    ) : (
+                      <span className="font-medium text-ink">{drName(o.referringDoctor.fullNameAr)}</span>
+                    )
+                  ) : (
+                    <span className="text-ink-3">مش متسجل</span>
+                  )}
+                  {canRefer && (
+                    <button type="button" className="text-xs text-cobalt-ink underline" onClick={() => setReferral(true)}>
+                      {o.referringDoctor ? "غيّر" : "سجّله"}
+                    </button>
+                  )}
+                </p>
+              )}
               {o.clinicalNotes && <p className="mt-2 whitespace-pre-wrap rounded-md bg-bench px-3 py-2 text-ink-2">{o.clinicalNotes}</p>}
             </div>
           </Panel>
@@ -266,6 +292,9 @@ function Order() {
 
       <CancelDialog id={o.id} open={cancelling} onClose={() => setCancelling(false)} paid={inv ? piastres(inv.amountPaid) > 0n : false} />
       <RefundDialog payment={refunding} onClose={() => setRefunding(null)} cur={cur} />
+      <Dialog open={referral} onClose={() => setReferral(false)} title="الدكتور المحوّل" wide>
+        {referral && <ReferralForm o={o} onDone={() => setReferral(false)} />}
+      </Dialog>
     </div>
   );
 }
@@ -348,6 +377,26 @@ function PayPanel({ invoiceId, balance, cur }: { invoiceId: string; balance: str
         </Button>
       </form>
     </Panel>
+  );
+}
+
+/** Corrects who sent the patient. It is for follow-up only and changes nothing on the bill. */
+function ReferralForm({ o, onDone }: { o: OrderDetail; onDone: () => void }) {
+  const [doctor, setDoctor] = useState<PickedDoctor | null>(o.referringDoctor);
+  const save = useLabMutation(() => labApi.put<OrderDetail>(`/v1/orders/${o.id}/referring-doctor`, { doctorId: doctor?.id ?? null }), onDone);
+  const same = (doctor?.id ?? null) === (o.referringDoctor?.id ?? null);
+  return (
+    <div className="space-y-3 text-sm">
+      <DoctorPicker value={doctor} onPick={setDoctor} />
+      <p className="text-xs text-ink-3">التغيير بيتسجل في سجل العمليات، ومبيغيرش حاجة في الفاتورة.</p>
+      {save.isError && <Notice>{errorText(save.error)}</Notice>}
+      <div className="flex justify-end gap-2">
+        <Button onClick={onDone}>إلغاء</Button>
+        <Button tone="primary" busy={save.isPending} disabled={same} onClick={() => save.mutate(undefined)}>
+          {doctor ? "احفظ" : "شيل الدكتور من الطلب"}
+        </Button>
+      </div>
+    </div>
   );
 }
 

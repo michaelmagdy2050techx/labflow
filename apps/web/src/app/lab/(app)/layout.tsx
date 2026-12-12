@@ -21,6 +21,7 @@ const nav: { href: string; label: string; permission?: string | string[]; module
   { href: "/appointments", label: "المواعيد", permission: ["appointments.view", "appointments.create", "appointments.manage"] },
   { href: "/home-visits", label: "الزيارات المنزلية", permission: ["homevisits.dispatch", "homevisits.configure"], module: "module.home_collection" },
   { href: "/orders", label: "الطلبات", permission: "orders.read" },
+  { href: "/doctors", label: "الأطباء", permission: ["doctors.read", "doctors.manage", "doctors.stats", "doctors.contracts.read", "doctors.contracts.manage", "finance.expenses.approve"] },
   { href: "/specimens", label: "العينات", permission: "specimens.read" },
   { href: "/worklist", label: "شغل المعمل", permission: "results.read" },
   { href: "/cash", label: "الخزنة", permission: "finance.cash" },

@@ -10,6 +10,7 @@ import { Button, Field, Input, Notice, Panel, Select, Textarea } from "@/compone
 import { ApiError } from "@/lib/api";
 import { errorText, labApi, useLab, useLabMutation } from "../../../context";
 import { AMOUNT } from "../../catalog/hooks";
+import { DoctorPicker, type Picked as PickedDoctor } from "../../doctors/shared";
 import { type Appointment, can, currencyLabel, newKey, type OrderDetail, type Priority, priorityLabel } from "../../../model";
 import { type PriceList, type Quote, useBillingSettings } from "../hooks";
 
@@ -52,6 +53,9 @@ function NewOrder() {
   const [priority, setPriority] = useState<Priority>("ROUTINE");
   const [source, setSource] = useState<"WALK_IN" | "PHONE">("WALK_IN");
   const [notes, setNotes] = useState("");
+  // who sent the patient: counted for follow-up only, and not part of the price, so it stays out of the quote
+  const [doctor, setDoctor] = useState<PickedDoctor | null>(null);
+  const seesDoctors = can(c.access, "doctors.read") || can(c.access, "doctors.manage");
   const [withDiscount, setWithDiscount] = useState(false);
   const [dType, setDType] = useState<"PERCENT" | "FIXED">("PERCENT");
   const [dValue, setDValue] = useState("");
@@ -90,8 +94,9 @@ function NewOrder() {
   const key = useRef({ body: "", key: "" });
   const create = useLabMutation(
     () => {
-      if (key.current.body !== bodyKey) key.current = { body: bodyKey, key: newKey() };
-      return labApi.post<OrderDetail>("/v1/orders", { ...body, expectedTotal: quote.data!.total }, key.current.key);
+      const attempt = `${bodyKey}|${doctor?.id ?? ""}`;
+      if (key.current.body !== attempt) key.current = { body: attempt, key: newKey() };
+      return labApi.post<OrderDetail>("/v1/orders", { ...body, ...(doctor ? { referringDoctorId: doctor.id } : {}), expectedTotal: quote.data!.total }, key.current.key);
     },
     (o) => router.push(`/orders/${o.id}${o.overPlanLimit ? "?over=1" : ""}`),
   );
@@ -201,6 +206,13 @@ function NewOrder() {
                   <option value="PHONE">بالتليفون</option>
                 </Select>
               </Field>
+              {seesDoctors && (
+                <div className="sm:col-span-2">
+                  <p className="mb-1 text-sm font-medium text-ink-2">الدكتور المحوّل</p>
+                  <DoctorPicker value={doctor} onPick={setDoctor} />
+                  <p className="mt-1 text-xs text-ink-3">اختياري. بيظهر على التقرير، وبيتعد في إحصائيات التحويل من غير أي فلوس.</p>
+                </div>
+              )}
               <div className="sm:col-span-2">
                 <Field label="ملاحظات إكلينيكية" hint="اختياري. بتظهر للفنيين، مش في الإيصال.">
                   <Textarea value={notes} maxLength={1000} onChange={(e) => setNotes(e.target.value)} />

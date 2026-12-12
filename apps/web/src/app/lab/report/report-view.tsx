@@ -2,13 +2,13 @@
 
 import QRCode from "qrcode";
 import { type ReactNode, useEffect, useState } from "react";
-import { ageText, fmtDate, flagLabel, type ResultFlag, sexLabel, type Sex } from "../model";
+import { ageText, drName, fmtDate, flagLabel, type ResultFlag, sexLabel, type Sex } from "../model";
 
 /** The printed report: the same for staff and for the patient (the patient's copy carries no internal workflow). */
 export interface ReportData {
   lab: { nameAr: string; nameEn: string };
   branch: { nameAr: string; nameEn: string; addressAr: string; phone: string | null };
-  order: { id: string; orderNo: string; createdAt: string; collectedAt: string | null; complete: boolean };
+  order: { id: string; orderNo: string; createdAt: string; collectedAt: string | null; complete: boolean; referredBy?: { fullNameAr: string; fullNameEn: string | null } | null };
   patient: { patientNo: string; fullNameAr: string; fullNameEn: string | null; sex: Sex | null; birthDate: string | null };
   report: { version: number; status: "FINAL" | "AMENDED"; verificationCode: string; releasedAt: string; amendmentReason: string | null };
   approvedBy: string[];
@@ -81,6 +81,7 @@ export function ReportView({ data, toolbar }: { data: ReportData; toolbar?: Reac
         <div><dt className="text-ink-3">سحب العينة</dt><dd>{fmtDate(order.collectedAt, true)}</dd></div>
         <div><dt className="text-ink-3">إصدار التقرير</dt><dd>{fmtDate(report.releasedAt, true)}</dd></div>
         <div><dt className="text-ink-3">نسخة التقرير</dt><dd><bdi>{report.version}</bdi>{report.status === "AMENDED" && " (معدّلة)"}</dd></div>
+        {order.referredBy && <div><dt className="text-ink-3">محوّل من</dt><dd>{drName(order.referredBy.fullNameAr)}</dd></div>}
       </dl>
 
       {report.status === "AMENDED" && (

@@ -165,15 +165,19 @@ function Revenue({ branchId }: { branchId: string }) {
   );
 }
 
+const invoiceCount = (n: number) => (n === 1 ? "فاتورة واحدة" : n === 2 ? "فاتورتين" : n <= 10 ? `${n} فواتير` : `${n} فاتورة`);
+
 function Report({ r, m }: { r: FinanceSummary; m: (v: string) => ReactNode }) {
   const t = r.totals;
-  const empty = t.invoices === 0 && t.payments === 0 && t.refunds === 0 && t.voidedInvoices === 0 && t.expenseCount === 0;
+  // fees paid to doctors for contracted services; only in a lab-wide report (null when it covers some branches)
+  const fees = t.doctorServices !== null && (t.doctorServiceCount ?? 0) > 0;
+  const empty = t.invoices === 0 && t.payments === 0 && t.refunds === 0 && t.voidedInvoices === 0 && t.expenseCount === 0 && !fees;
   const period = r.from === r.to ? dayLabel(r.from) : `${dayLabel(r.from)} لحد ${dayLabel(r.to)}`;
   const exportCsv = () =>
     downloadCsv(`finance-${r.from}-${r.to}.csv`, [
-      ["اليوم", "عدد الفواتير", "المفوتر", "المحصّل", "المسترد", "الصافي", "المصروفات", "الصافي بعد المصروفات"],
-      ...r.daily.map((d) => [d.date, d.invoices, d.billed, d.collected, d.refunded, d.net, d.expenses, d.netAfterExpenses]),
-      ["الإجمالي", t.invoices, t.billed, t.collected, t.refunded, t.net, t.expenses, t.netAfterExpenses],
+      ["اليوم", "عدد الفواتير", "المفوتر", "المحصّل", "المسترد", "الصافي", "المصروفات", ...(fees ? ["أتعاب خدمات الدكاترة"] : []), "الصافي بعد المصروفات"],
+      ...r.daily.map((d) => [d.date, d.invoices, d.billed, d.collected, d.refunded, d.net, d.expenses, ...(fees ? [d.doctorServices] : []), d.netAfterExpenses]),
+      ["الإجمالي", t.invoices, t.billed, t.collected, t.refunded, t.net, t.expenses, ...(fees ? [t.doctorServices!] : []), t.netAfterExpenses],
       [],
       ["طريقة الدفع", "عدد", "المحصّل", "المسترد", "الصافي"],
       ...r.byMethod.map((x) => [payMethodLabel[x.method], x.count, x.collected, x.refunded, x.net]),
@@ -193,7 +197,7 @@ function Report({ r, m }: { r: FinanceSummary; m: (v: string) => ReactNode }) {
         }
       >
         <dl className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6" data-testid="totals">
-          <Kpi label="الصافي بعد المصروفات" hint="الصافي اللي دخل ناقص المصروفات المدفوعة" big testid="kpi-net-after">
+          <Kpi label="الصافي بعد المصروفات" hint={fees ? "الصافي ناقص المصروفات وأتعاب الدكاترة المدفوعة" : "الصافي اللي دخل ناقص المصروفات المدفوعة"} big testid="kpi-net-after">
             {m(t.netAfterExpenses)}
           </Kpi>
           <Kpi label="الصافي اللي دخل" hint="المحصّل ناقص المسترد" testid="kpi-net">
@@ -215,6 +219,11 @@ function Report({ r, m }: { r: FinanceSummary; m: (v: string) => ReactNode }) {
         {t.voidedInvoices > 0 && (
           <p className="border-t border-line px-4 py-2 text-xs text-ink-3">
             اتلغى {t.voidedInvoices} فاتورة بإجمالي {m(t.voided)} (طلبات اتلغت). مش محسوبة في المفوتر.
+          </p>
+        )}
+        {fees && (
+          <p className="border-t border-line px-4 py-2 text-xs text-ink-2" data-testid="doctor-services-note">
+            اتدفعت أتعاب خدمات لدكاترة بعقود موثقة: {invoiceCount(t.doctorServiceCount ?? 0)} بإجمالي {m(t.doctorServices!)}. محسوبة في الصافي بعد المصروفات.
           </p>
         )}
         {t.payableCount > 0 && (
@@ -285,6 +294,7 @@ function Report({ r, m }: { r: FinanceSummary; m: (v: string) => ReactNode }) {
                   </tr>
                 ))}
               </Grid>
+              {fees && <p className="px-4 pb-3 text-xs text-ink-3">أتعاب الدكاترة على المعمل كله مش على فرع، فمش داخلة في أرقام الفروع.</p>}
             </Panel>
           )}
 
@@ -308,7 +318,7 @@ function Report({ r, m }: { r: FinanceSummary; m: (v: string) => ReactNode }) {
 
           {r.daily.length > 1 && (
             <Panel title="يوم بيوم" className="lg:col-span-2">
-              <Grid head={["اليوم", "فواتير", "المفوتر", "المحصّل", "المسترد", "الصافي", "المصروفات", "بعد المصروفات"]}>
+              <Grid head={["اليوم", "فواتير", "المفوتر", "المحصّل", "المسترد", "الصافي", "المصروفات", ...(fees ? ["أتعاب الدكاترة"] : []), "بعد المصروفات"]}>
                 {r.daily.map((d) => (
                   <tr key={d.date} className="border-b border-line-2 last:border-0">
                     <td className="px-4 py-2">{dayLabel(d.date)}</td>
@@ -318,6 +328,7 @@ function Report({ r, m }: { r: FinanceSummary; m: (v: string) => ReactNode }) {
                     <Num>{m(d.refunded)}</Num>
                     <Num>{m(d.net)}</Num>
                     <Num>{m(d.expenses)}</Num>
+                    {fees && <Num>{m(d.doctorServices)}</Num>}
                     <Num strong>{m(d.netAfterExpenses)}</Num>
                   </tr>
                 ))}

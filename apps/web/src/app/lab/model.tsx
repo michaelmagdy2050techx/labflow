@@ -159,6 +159,10 @@ export const fmtDate = (iso: string | null | undefined, withTime = false) =>
     ? new Date(iso).toLocaleString("ar-EG-u-nu-latn", { day: "numeric", month: "short", year: "numeric", ...(withTime ? { hour: "numeric", minute: "2-digit" } : {}) })
     : "—";
 
+/** A calendar day ("2026-12-12") shown as is, whatever the viewer's time zone. */
+export const fmtDay = (day: string | null | undefined) =>
+  day ? new Date(`${day.slice(0, 10)}T12:00:00Z`).toLocaleDateString("ar-EG-u-nu-latn", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }) : "—";
+
 export const daysLeft = (iso: string | null | undefined) => (iso ? Math.ceil((new Date(iso).getTime() - Date.now()) / 86_400_000) : null);
 
 export function Tag({ tone = "quiet", children }: { tone?: "quiet" | "ok" | "warn" | "crit" | "info"; children: ReactNode }) {
@@ -412,6 +416,7 @@ export interface OrderDetail {
   createdBy: string | null;
   branch: { id: string; code: string; nameAr: string; nameEn: string; addressAr: string; phone: string | null };
   patient: { id: string; patientNo: string; fullNameAr: string; fullNameEn: string | null; sex: Sex | null; birthDate: string | null; phone: string | null };
+  referringDoctor: { id: string; doctorNo: string; fullNameAr: string; specialty: string | null } | null;
   subtotal: string;
   discountTotal: string;
   total: string;
@@ -532,6 +537,9 @@ export interface FinanceSummary {
     net: string;
     expenses: string;
     expenseCount: number;
+    /** fees paid to doctors under service contracts; null when the report covers only some branches */
+    doctorServices: string | null;
+    doctorServiceCount: number | null;
     netAfterExpenses: string;
     payable: string;
     payableCount: number;
@@ -539,7 +547,7 @@ export interface FinanceSummary {
     voidedInvoices: number;
   };
   byMethod: { method: PayMethod; count: number; collected: string; refunded: string; net: string }[];
-  daily: { date: string; invoices: number; billed: string; collected: string; refunded: string; net: string; expenses: string; netAfterExpenses: string }[];
+  daily: { date: string; invoices: number; billed: string; collected: string; refunded: string; net: string; expenses: string; doctorServices: string; netAfterExpenses: string }[];
   byBranch: { branchId: string; nameAr: string; billed: string; collected: string; refunded: string; net: string; expenses: string; netAfterExpenses: string }[];
   byCategory: { categoryId: string; nameAr: string; count: number; amount: string }[];
   byCashier: { userId: string | null; name: string | null; count: number; amount: string; byMethod: Partial<Record<PayMethod, string>> }[];
@@ -1128,4 +1136,128 @@ export interface VisitEvent {
   note: string | null;
   at: string;
   by: string | null;
+}
+
+// ---------------------------------------------------------------- doctors
+
+export interface Doctor {
+  id: string;
+  doctorNo: string;
+  fullNameAr: string;
+  fullNameEn: string | null;
+  specialty: string | null;
+  licenseNo: string | null;
+  phone: string | null;
+  email: string | null;
+  clinicName: string | null;
+  clinicAddress: string | null;
+  isActive: boolean;
+  createdAt: string;
+}
+/** How a doctor is named on screen and on paper: "د. " and the name. */
+export const drName = (name: string) => `د. ${name}`;
+
+export interface ReferralStats {
+  doctor: { id: string; doctorNo: string; fullNameAr: string };
+  from: string;
+  to: string;
+  branchId: string | null;
+  totals: { orders: number; patients: number; tests: number };
+  months: { month: string; orders: number; patients: number; tests: number }[];
+  branches: { branchId: string; nameAr: string; orders: number; patients: number }[];
+}
+export interface ReferralRanking {
+  from: string;
+  to: string;
+  branchId: string | null;
+  doctors: { id: string; doctorNo: string; fullNameAr: string; specialty: string | null; isActive: boolean; orders: number; patients: number }[];
+  withoutDoctor: { orders: number };
+}
+
+export type ContractType = "CONSULTING_SERVICES" | "QUALITY_ADVISORY" | "TRAINING_SERVICES" | "OTHER_DOCUMENTED_SERVICES";
+export const contractTypeLabel: Record<ContractType, string> = {
+  CONSULTING_SERVICES: "استشارات طبية",
+  QUALITY_ADVISORY: "استشارات جودة",
+  TRAINING_SERVICES: "تدريب",
+  OTHER_DOCUMENTED_SERVICES: "خدمات تانية موثقة",
+};
+export type FeeBasis = "PER_MONTH" | "PER_SESSION" | "PER_DELIVERABLE";
+export const feeBasisLabel: Record<FeeBasis, string> = { PER_MONTH: "في الشهر", PER_SESSION: "للجلسة", PER_DELIVERABLE: "للمخرَج (تقرير أو شغلانة)" };
+/** How many units a doctor's invoice covers, counted the Arabic way (شهر واحد، شهرين، 3 شهور، 11 شهر). */
+export const feeUnitsLabel: Record<FeeBasis, string> = { PER_MONTH: "عدد الشهور", PER_SESSION: "عدد الجلسات", PER_DELIVERABLE: "عدد المخرجات" };
+export function unitsText(n: number, basis: FeeBasis): string {
+  const forms: Record<FeeBasis, [string, string, string, string]> = {
+    PER_MONTH: ["شهر واحد", "شهرين", "شهور", "شهر"],
+    PER_SESSION: ["جلسة واحدة", "جلستين", "جلسات", "جلسة"],
+    PER_DELIVERABLE: ["مخرَج واحد", "مخرَجين", "مخرَجات", "مخرَج"],
+  };
+  const [one, two, few, many] = forms[basis];
+  if (n === 1) return one;
+  if (n === 2) return two;
+  return n <= 10 ? `${n} ${few}` : `${n} ${many}`;
+}
+export type ContractStatus = "DRAFT" | "UPCOMING" | "ACTIVE" | "EXPIRED" | "TERMINATED";
+export const contractStatusLabel: Record<ContractStatus, string> = { DRAFT: "مسودة مستنية اعتماد", UPCOMING: "معتمد ولسه مبدأش", ACTIVE: "ساري", EXPIRED: "خلصت مدته", TERMINATED: "اتنهى" };
+export const contractTone: Record<ContractStatus, "quiet" | "ok" | "warn" | "crit" | "info"> = { DRAFT: "warn", UPCOMING: "info", ACTIVE: "ok", EXPIRED: "quiet", TERMINATED: "quiet" };
+
+type Person = { id: string; fullNameAr: string };
+export interface DoctorPayment {
+  id: string;
+  paymentNo: string;
+  contractId: string;
+  serviceDescription: string;
+  servicePeriodStart: string;
+  servicePeriodEnd: string;
+  units: number;
+  supplierInvoiceNo: string;
+  amount: string;
+  currency: string;
+  status: ExpenseStatus;
+  approvedAt: string | null;
+  rejectionReason: string | null;
+  paidAt: string | null;
+  paymentMethod: PayMethod | null;
+  paymentReference: string | null;
+  createdAt: string;
+  contract: { id: string; contractNo: string; type: ContractType; feeBasis: FeeBasis; fixedFeeAmount: string; doctor: { id: string; doctorNo: string; fullNameAr: string } };
+  invoice: { fileName: string; mime: string; sizeBytes: number };
+  createdBy: Person;
+  approvedBy: Person | null;
+  paidBy: Person | null;
+}
+export interface ContractRow {
+  id: string;
+  contractNo: string;
+  type: ContractType;
+  serviceDescription: string;
+  status: ContractStatus;
+  expiresInDays: number | null;
+  expiringSoon: boolean;
+  startDate: string;
+  endDate: string | null;
+  fixedFeeAmount: string;
+  feeCurrency: string;
+  feeBasis: FeeBasis;
+  approvedAt: string | null;
+  terminatedAt: string | null;
+  terminationReason: string | null;
+  createdAt: string;
+  doctor: { id: string; doctorNo: string; fullNameAr: string; specialty: string | null; isActive: boolean };
+  createdBy: Person;
+  approvedBy: Person | null;
+  terminatedBy: Person | null;
+}
+export interface ContractList {
+  today: string;
+  items: (ContractRow & { documents: number; payments: { submitted: string; approved: string; paid: string } })[];
+  counts: { drafts: number; expiring: number; paymentsToApprove: number; paymentsToPay: number };
+}
+export interface ContractDetail extends ContractRow {
+  documents: { id: string; title: string; createdAt: string; fileName: string; mime: string; sizeBytes: number }[];
+  payments: DoctorPayment[];
+  totals: { submitted: string; approved: string; paid: string };
+}
+export interface DoctorPaymentList {
+  items: DoctorPayment[];
+  totals: Record<ExpenseStatus, { count: number; amount: string }>;
 }
