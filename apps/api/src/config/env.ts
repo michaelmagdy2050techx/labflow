@@ -62,6 +62,12 @@ export const envSchema = z
      */
     FILE_DRIVER: z.enum(['local']).default('local'),
     FILE_STORAGE_DIR: z.string().min(1).default('./var/files'),
+    /**
+     * Chromium used to make PDF reports and labels. Empty: the browser installed for playwright-core
+     * (`npx playwright-core install chromium`, or PLAYWRIGHT_BROWSERS_PATH). In a container, the distro's
+     * chromium package, e.g. /usr/bin/chromium.
+     */
+    PDF_BROWSER_PATH: z.string().optional(),
     /** Seconds a resolved host stays cached. */
     TENANT_CACHE_TTL_SECONDS: z.coerce.number().int().min(0).default(60),
   })

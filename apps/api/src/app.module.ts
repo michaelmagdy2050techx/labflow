@@ -23,6 +23,7 @@ import { PortalModule } from './portal/portal.module.js';
 import { InventoryModule } from './inventory/inventory.module.js';
 import { DoctorsModule } from './doctors/doctors.module.js';
 import { DiscountsModule } from './discounts/discounts.module.js';
+import { DocumentsModule } from './documents/documents.module.js';
 import { RegistrationController } from './public/registration.controller.js';
 import { RedisModule } from './redis/redis.module.js';
 import { TenancyModule } from './tenancy/tenancy.module.js';
@@ -34,7 +35,7 @@ export class AppModule {
   static register(env: Env): DynamicModule {
     return {
       module: AppModule,
-      imports: [ConfigModule.forRoot(env), DatabaseModule, RedisModule, CryptoModule, AuditModule, TenancyModule, AuthModule, EntitlementsModule, RbacModule, MessagingModule, PlatformModule, LabModule, PatientsModule, ConsentsModule, CatalogModule, FinanceModule, LimsModule, InventoryModule, BookingModule, PortalModule, DoctorsModule, DiscountsModule],
+      imports: [ConfigModule.forRoot(env), DatabaseModule, RedisModule, CryptoModule, AuditModule, TenancyModule, AuthModule, EntitlementsModule, RbacModule, MessagingModule, PlatformModule, LabModule, PatientsModule, ConsentsModule, CatalogModule, FinanceModule, LimsModule, InventoryModule, BookingModule, PortalModule, DoctorsModule, DiscountsModule, DocumentsModule],
       controllers: [HealthController, TenantProfileController, RegistrationController, TenantSubscriptionController],
       providers: [{ provide: APP_FILTER, useClass: HttpExceptionFilter }],
     };

@@ -7,7 +7,7 @@ import type { Env } from '../config/env.js';
 import { InjectEnv } from '../config/config.module.js';
 import { FileCipher, tenantScope } from '../crypto/secret-box.js';
 import type { TenantClient } from '../database/tenant-db.service.js';
-import type { FilePurpose } from '../generated/prisma/client.js';
+import type { ActorType, FilePurpose } from '../generated/prisma/client.js';
 
 export const MAX_UPLOAD_BYTES = 5 * 1024 * 1024;
 /** What may be uploaded, by declared type; the bytes must match the type (checked from the file's signature). */
@@ -60,7 +60,7 @@ export class FileStore {
   }
 
   /** Stores the upload for the tenant inside the caller's transaction and returns the new file id. */
-  async put(db: TenantClient, tenantId: string, purpose: FilePurpose, u: Upload, uploadedById: string): Promise<string> {
+  async put(db: TenantClient, tenantId: string, purpose: FilePurpose, u: Upload, uploadedById: string | null, uploadedByType: ActorType = 'STAFF'): Promise<string> {
     const mime = this.validate(u);
     const id = randomUUID();
     const key = `${tenantId}/${id}`;
@@ -75,7 +75,7 @@ export class FileStore {
         id, tenantId, purpose, bucket: 'local', key,
         fileName: cleanName(u.fileName, `${purpose.toLowerCase()}.${extension[mime]}`, extension[mime]),
         mime, sizeBytes: BigInt(u.bytes.length), sha256: createHash('sha256').update(u.bytes).digest('hex'),
-        encIv: enc.iv, encTag: enc.tag, uploadedByType: 'STAFF', uploadedById,
+        encIv: enc.iv, encTag: enc.tag, uploadedByType, uploadedById,
       },
     });
     return id;

@@ -80,7 +80,7 @@ Legend for the **Auth** column: `public` (tenant host, no login) · `patient` ·
 | POST | `/public/booking/quote` (cart pricing, discounts, visit fee, preparation) | public |
 | POST | `/public/booking/otp` · `POST /public/booking` (Idempotency-Key) | public |
 | POST | `/public/track/otp` · `/public/track/verify` | public |
-| POST | `/public/report-links/{token}/otp` · `/verify` | public |
+| POST | `/public/results/open` · `/code` · `/verify` · `/verify-receipt` · `/report` · `/report/pdf` (result link: the token, then an email code or the receipt code, then a 30-minute access token for the report and its PDF) | public (tenant host) |
 | GET | `/public/verify/{code}` (report authenticity, no values) | public |
 | GET | `/public/privacy-policy` (the lab's privacy policy in force, or `null`) | public (tenant host) |
 | POST | `/webhooks/{provider}/{integrationId}` (WhatsApp status, payment callbacks) | signature-verified |
@@ -164,7 +164,8 @@ Legend for the **Auth** column: `public` (tenant host, no login) · `patient` ·
 | POST | `/orders/{id}/items` · DELETE `/orders/{id}/items/{itemId}` · POST `/orders/{id}/cancel` | staff:orders.update / cancel |
 | POST | `/orders/{id}/specimens/generate` (from items & specimen rules) | staff:specimens.labels |
 | GET | `/specimens?status=&branchId=&barcode=` · `/specimens/{id}` · `/specimens/{id}/events` | staff:specimens.read |
-| GET | `/specimens/{id}/label?format=zpl|pdf` · POST `/specimens/labels/batch` | staff:specimens.labels |
+| GET | `/orders/{id}/labels/pdf?specimenId=` · `/orders/{id}/labels/zpl?specimenId=`: one label per tube (rejected tubes left out), at the lab's roll size; ZPL carries the text as a 1-bit picture (Arabic needs no printer fonts) and the barcode as a native Code 128 field; audited | staff:specimens.labels |
+| GET/PUT | `/lab/label-settings` (`size`: 50x25, 38x25, 57x32 mm; `dpi`: 203 or 300) | staff:specimens.read / settings.manage |
 | POST | `/specimens/{id}/collect` · `/receive` (scan) · `/reject` · `/request-recollection` · `/aliquot` · `/store` · `/send-out` · `/dispose` | staff:specimens.* |
 | GET | `/lab/worklists?section=&instrumentId=&status=` | staff:lab.process |
 | GET | `/results?status=&branchId=&testId=&critical=` | staff:results.read |
@@ -175,7 +176,7 @@ Legend for the **Auth** column: `public` (tenant host, no login) · `patient` ·
 | POST | `/results/{id}/approve` · `/orders/{id}/release` (approve + release all approved) | staff:results.approve (MFA) |
 | POST | `/results/{id}/amend` (after release: reason → new version → amended report) | staff:results.amend (MFA) |
 | GET | `/results/{id}/versions` · `/results/{id}/approvals` | staff:results.read |
-| GET | `/orders/{id}/reports` · `/reports/{id}/pdf` | staff:reports.read |
+| GET | `/orders/{id}/report` · `/orders/{id}/report/pdf`: the current version as A4 PDF with the verification QR; made on first download, kept encrypted as that version's record (`Report.fileId`), the same bytes afterwards; audited | staff:orders.read + reports.read/manage |
 | POST | `/reports/{id}/resend` · `/reports/{id}/revoke` | staff:reports.manage |
 | GET/POST/PATCH | `/instruments` · `/{id}` · `/{id}/mappings` [F:instrument_integration] | staff:lab.instruments |
 | POST | `/instrument-gateway/results` (ASTM/HL7/CSV payload) | key:instrument.results |
@@ -191,7 +192,7 @@ Built so far on the lab's host, behind `module.online_booking`. The session is t
 | GET | `/portal/me` | People linked to the account; `waitingForLab` when the lab still has to confirm records under this email |
 | POST | `/portal/people` | Adds a new record for the patient or a family member (never claims an existing record) |
 | GET/POST | `/portal/bookings` · POST `/portal/bookings/{id}/reschedule` · `/portal/bookings/{id}/cancel` | Re-priced on the server; the lab's notice and open-booking rules apply |
-| GET | `/portal/results` · `/portal/results/{orderId}` | Released, non-revoked reports of linked people; each view is audited |
+| GET | `/portal/results` · `/portal/results/{orderId}` · `/portal/results/{orderId}/pdf` | Released, non-revoked reports of linked people; the PDF is the same file staff download; each view and download is audited |
 | GET | `/portal/invoices` · `/portal/invoices/{id}` | Read-only bills: lines, payments that took money, processed refunds, what is still owed. No staff names, card references or the lab's reasons |
 | GET | `/portal/trends/{patientId}` | Results over time for a person on the account: released values only, as the reports show them; audited |
 | GET/POST | `/portal/consents` | Consents of the people on the account. Agreeing to the privacy policy needs the version read; doctor access can only be stopped here (granted at the lab) |
@@ -204,7 +205,7 @@ record, and the record stays hidden from the account until staff approve it:
 | GET | `/portal-links?status=PENDING\|APPROVED\|REJECTED` · `/portal-links/summary` | staff:patients.update |
 | POST | `/portal-links/{id}/approve` (relation to the account holder) · `/portal-links/{id}/reject` (also unlinks an approved record) | staff:patients.update |
 
-Planned, not built yet: removing family members, home-visit tracking, report PDF download, online payment
+Planned, not built yet: removing family members, home-visit tracking, online payment
 (`/invoices/{id}/pay`, needs a payment gateway account), doctor access to results (consents are recorded already), data export and erasure, notification
 settings and push devices.
 

@@ -1,12 +1,15 @@
 import { createHmac, hkdfSync, randomInt, timingSafeEqual } from 'node:crypto';
-import { Body, Controller, Get, Headers, HttpCode, Logger, Param, ParseUUIDPipe, Post, Res, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Headers, HttpCode, Logger, Param, ParseUUIDPipe, Post, Req, Res, UseGuards } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
-import type { Response } from 'express';
+import type { Request, Response } from 'express';
 import { z } from 'zod';
 import { AuditService } from '../audit/audit.service.js';
 import { Public } from '../auth/guards.js';
 import { AppError } from '../common/app-error.js';
 import { IdempotencyService } from '../common/idempotency.service.js';
+import { publicHost } from '../common/public-host.js';
+import { ReportPdfService } from '../documents/report-pdf.service.js';
+import { sendDocument } from '../documents/send.js';
 import { money } from '../common/money.js';
 import { RateLimitService } from '../common/rate-limit.service.js';
 import { Meta, type RequestMeta } from '../common/request-meta.js';
@@ -101,6 +104,7 @@ export class PortalController {
     private readonly audit: AuditService,
     private readonly entitlements: EntitlementService,
     private readonly idem: IdempotencyService,
+    private readonly pdfs: ReportPdfService,
     @InjectEnv() env: Env,
   ) {
     this.key = Buffer.from(hkdfSync('sha256', Buffer.from(env.MASTER_ENCRYPTION_KEY, 'base64'), Buffer.alloc(0), 'labflow:portal-otp', 32));
@@ -309,6 +313,26 @@ export class PortalController {
       await this.audit.record(p.tenantId, { actorType: 'PATIENT', actorId: p.accountId, action: 'report.view', entityType: 'Report', entityId: r.report.id, metadata: { via: 'portal' }, meta }, db);
       return patientCopy(r);
     });
+  }
+
+  /** The same report as PDF. */
+  @Get('results/:orderId/pdf')
+  @UseGuards(PatientGuard)
+  async reportPdf(@CurrentPatient() p: PatientPrincipal, @Param('orderId', ParseUUIDPipe) orderId: string, @Req() req: Request, @Res() res: Response, @Meta() meta: RequestMeta) {
+    const pdf = await this.pdfs.download(
+      p.tenantId,
+      publicHost(req),
+      { type: 'PATIENT', id: null },
+      async (db) => {
+        const ids = await linkedIds(db, p.accountId);
+        const order = await db.order.findUnique({ where: { id: orderId }, select: { patientId: true } });
+        const r = order && ids.includes(order.patientId) ? await loadReport(db, orderId) : null;
+        if (!r?.report.releasedAt) throw AppError.notFound('REPORT_NOT_FOUND', 'النتيجة مش موجودة.');
+        return r;
+      },
+      (db, r) => this.audit.record(p.tenantId, { actorType: 'PATIENT', actorId: p.accountId, action: 'report.download', entityType: 'Report', entityId: r.report.id, metadata: { version: r.report.version, via: 'portal' }, meta }, db),
+    );
+    sendDocument(res, pdf.bytes, 'application/pdf', pdf.fileName);
   }
 
   private change(

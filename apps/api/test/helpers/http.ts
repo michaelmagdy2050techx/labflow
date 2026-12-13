@@ -48,6 +48,25 @@ export class HostClient {
     return this.write('delete', path, undefined, headers);
   }
 
+  /** Like get/post, with the body kept as raw bytes (downloads: PDF, ZPL). */
+  async download(path: string, body?: object): Promise<request.Response & { body: Buffer }> {
+    const binary = (res: NodeJS.ReadableStream & { setEncoding(e: string): void }, cb: (err: Error | null, body: Buffer) => void) => {
+      const chunks: Buffer[] = [];
+      res.on('data', (c: Buffer) => chunks.push(c));
+      res.on('end', () => cb(null, Buffer.concat(chunks)));
+    };
+    let req;
+    if (body) {
+      if (!this.csrf) this.csrf = (await this.get('/api/v1/auth/csrf')).body.csrfToken as string;
+      req = request(this.app.getHttpServer()).post(path).set('x-csrf-token', this.csrf).send(body);
+    } else {
+      req = request(this.app.getHttpServer()).get(path);
+    }
+    const res = await req.set('Host', this.host).set('Cookie', this.cookieHeader()).buffer(true).parse(binary as never);
+    this.store(res);
+    return res as request.Response & { body: Buffer };
+  }
+
   private async write(method: 'post' | 'put' | 'patch' | 'delete', path: string, body: object | unknown[] | undefined, headers: Record<string, string>): Promise<request.Response> {
     if (!this.csrf) {
       const r = await this.get('/api/v1/auth/csrf');

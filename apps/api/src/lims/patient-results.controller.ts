@@ -1,5 +1,6 @@
 import { createHash, createHmac, hkdfSync, randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
-import { Body, Controller, HttpCode, Logger, Post } from '@nestjs/common';
+import { Body, Controller, HttpCode, Logger, Post, Req, Res } from '@nestjs/common';
+import type { Request, Response } from 'express';
 import { ApiTags } from '@nestjs/swagger';
 import { z } from 'zod';
 import { AuditService } from '../audit/audit.service.js';
@@ -7,6 +8,9 @@ import { Public } from '../auth/guards.js';
 import type { Env } from '../config/env.js';
 import { InjectEnv } from '../config/config.module.js';
 import { AppError } from '../common/app-error.js';
+import { publicHost } from '../common/public-host.js';
+import { ReportPdfService } from '../documents/report-pdf.service.js';
+import { sendDocument } from '../documents/send.js';
 import { RateLimitService } from '../common/rate-limit.service.js';
 import { Meta, type RequestMeta } from '../common/request-meta.js';
 import { ZodPipe } from '../common/zod.pipe.js';
@@ -50,6 +54,7 @@ export class PatientResultsController {
     private readonly mailer: Mailer,
     private readonly rateLimit: RateLimitService,
     private readonly audit: AuditService,
+    private readonly pdfs: ReportPdfService,
     @InjectRedis() private readonly redis: RedisService,
     @InjectEnv() env: Env,
   ) {
@@ -158,9 +163,7 @@ export class PatientResultsController {
   @HttpCode(200)
   async report(@Body(new ZodPipe(ReportBody)) b: z.output<typeof ReportBody>, @Meta() meta: RequestMeta) {
     const tenantId = RequestContextStore.tenant().id;
-    const raw = await this.redis.get(this.accessKey(b.accessToken));
-    const grant = raw ? (JSON.parse(raw) as { tenantId: string; linkId: string }) : null;
-    if (!grant || grant.tenantId !== tenantId) throw accessExpired();
+    const grant = await this.grantOf(b.accessToken, tenantId);
     return this.db.tx(tenantId, async (db) => {
       const link = await this.links.findLink(db, b.token);
       if (link.id !== grant.linkId) throw linkInvalid();
@@ -172,6 +175,38 @@ export class PatientResultsController {
       await this.audit.record(tenantId, { actorType: 'PATIENT', actorId: link.patientId, action: 'report.view', entityType: 'Report', entityId: r.report.id, meta }, db);
       return patientCopy(r);
     });
+  }
+
+  /** The same report as PDF, for the same 30-minute access. */
+  @Post('report/pdf')
+  @HttpCode(200)
+  async reportPdf(@Body(new ZodPipe(ReportBody)) b: z.output<typeof ReportBody>, @Req() req: Request, @Res() res: Response, @Meta() meta: RequestMeta) {
+    const tenantId = RequestContextStore.tenant().id;
+    const grant = await this.grantOf(b.accessToken, tenantId);
+    let patientId: string | null = null;
+    const pdf = await this.pdfs.download(
+      tenantId,
+      publicHost(req),
+      { type: 'SYSTEM', id: null },
+      async (db) => {
+        const link = await this.links.findLink(db, b.token);
+        if (link.id !== grant.linkId) throw linkInvalid();
+        patientId = link.patientId;
+        const r = await loadReport(db, link.orderId);
+        if (!r) throw linkInvalid();
+        await db.reportAccessLink.update({ where: { id: link.id }, data: { lastUsedAt: new Date() } });
+        return r;
+      },
+      (db, r) => this.audit.record(tenantId, { actorType: 'PATIENT', actorId: patientId, action: 'report.download', entityType: 'Report', entityId: r.report.id, metadata: { version: r.report.version, via: 'link' }, meta }, db),
+    );
+    sendDocument(res, pdf.bytes, 'application/pdf', pdf.fileName);
+  }
+
+  private async grantOf(accessToken: string, tenantId: string) {
+    const raw = await this.redis.get(this.accessKey(accessToken));
+    const grant = raw ? (JSON.parse(raw) as { tenantId: string; linkId: string }) : null;
+    if (!grant || grant.tenantId !== tenantId) throw accessExpired();
+    return grant;
   }
 
   private hash(code: string): string {
