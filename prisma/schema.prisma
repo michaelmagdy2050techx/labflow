@@ -2123,6 +2123,13 @@ model HomeVisit {
   deliveredAt         DateTime?
   deliveredToBranchId String?         @db.Uuid
   failureReason       String?
+  /// where the collector's phone last was, only while on the way to this visit (cleared once it ends)
+  trackLatitude       Decimal?        @db.Decimal(9, 6)
+  trackLongitude      Decimal?        @db.Decimal(9, 6)
+  trackedAt           DateTime?
+  /// HMAC of the secret in the patient's follow-the-visit link; a new link replaces the old one
+  trackTokenHash      String?
+  trackTokenExpiresAt DateTime?
   createdAt           DateTime        @default(now())
   updatedAt           DateTime        @updatedAt
 

@@ -79,7 +79,7 @@ Legend for the **Auth** column: `public` (tenant host, no login) · `patient` ·
 | GET | `/public/availability?type=BRANCH|HOME&resourceId=&from=&days=` | public |
 | POST | `/public/booking/quote` (cart pricing, discounts, visit fee, preparation) | public |
 | POST | `/public/booking/otp` · `POST /public/booking` (Idempotency-Key) | public |
-| POST | `/public/track/otp` · `/public/track/verify` | public |
+| POST | `/public/track` `{token}` (home visit progress from the link the lab sends: steps, collector first name, a distance rounded to 0.5 km while on the way; no address, coordinates or medical data) | public (tenant host) [F:home_collection] |
 | POST | `/public/results/open` · `/code` · `/verify` · `/verify-receipt` · `/report` · `/report/pdf` (result link: the token, then an email code or the receipt code, then a 30-minute access token for the report and its PDF) | public (tenant host) |
 | GET | `/public/verify/{code}` (report authenticity, no values) | public |
 | GET | `/public/privacy-policy` (the lab's privacy policy in force, or `null`) | public (tenant host) |
@@ -153,7 +153,8 @@ Legend for the **Auth** column: `public` (tenant host, no login) · `patient` ·
 | POST | `/home-visits/{id}/assign` · `/reassign` · `/cancel` | staff:homevisits.dispatch |
 | GET | `/collector/tasks?date=` · `/collector/tasks/{id}` | collector (own tasks only) |
 | POST | `/collector/tasks/{id}/accept` · `/en-route` · `/arrived` · `/collected` · `/delivered` · `/failed` | collector |
-| POST | `/collector/location` (throttled GPS ping) | collector |
+| POST | `/collector/tasks/{id}/location` `{latitude, longitude}` (only while on the way, extra pings within 15 s are dropped; cleared on arrival or when the visit ends) | collector (own task) |
+| POST | `/home-collection/visits/{id}/track-link` (new patient link, replaces the old one; returns the URL, expiry, a message with no medical data and the WhatsApp number) | staff:homevisits.dispatch |
 | POST | `/collector/tasks/{id}/specimens` (scan barcode → register collection) | collector |
 
 ## 9. Orders and LIMS
@@ -205,7 +206,9 @@ record, and the record stays hidden from the account until staff approve it:
 | GET | `/portal-links?status=PENDING\|APPROVED\|REJECTED` · `/portal-links/summary` | staff:patients.update |
 | POST | `/portal-links/{id}/approve` (relation to the account holder) · `/portal-links/{id}/reject` (also unlinks an approved record) | staff:patients.update |
 
-Planned, not built yet: removing family members, home-visit tracking, online payment
+The portal shows a home visit's progress at `GET /portal/bookings/{id}/track` (the account's own or linked people's bookings).
+
+Planned, not built yet: removing family members, online payment
 (`/invoices/{id}/pay`, needs a payment gateway account), doctor access to results (consents are recorded already), data export and erasure, notification
 settings and push devices.
 

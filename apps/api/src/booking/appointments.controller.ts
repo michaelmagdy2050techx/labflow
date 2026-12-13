@@ -20,6 +20,7 @@ import { type Access, branchesWith, can } from '../rbac/rbac.service.js';
 import { TenantRoute } from '../tenancy/surface.js';
 import { keyOf, release, reserve, type Resource, scheduleOf, slotAt } from './capacity.js';
 import { addDays, HHMM, labInstant, labWall } from './clock.js';
+import { liveState, stopSharing } from './tracking.js';
 import { addEvent, unassign } from './visits.js';
 
 export const VIEW = 'appointments.view';
@@ -43,7 +44,7 @@ export const Phone = z
     if (!p) ctx.addIssue({ code: 'custom', message: 'رقم الموبايل مش صحيح' });
     return p ?? '';
   });
-const Coord = (min: number, max: number) => z.string().regex(/^-?\d{1,3}(\.\d{1,6})?$/).refine((v) => Number(v) >= min && Number(v) <= max, 'إحداثيات مش صحيحة');
+export const Coord = (min: number, max: number) => z.string().regex(/^-?\d{1,3}(\.\d{1,6})?$/).refine((v) => Number(v) >= min && Number(v) <= max, 'إحداثيات مش صحيحة');
 export const Address = z
   .object({
     text: z.string().trim().min(5, 'اكتب العنوان بالتفصيل').max(300),
@@ -95,7 +96,7 @@ export const aptSelect = {
   homeVisit: {
     select: {
       id: true, visitNo: true, status: true, addressText: true, addressNotes: true, contactPhone: true, latitude: true, longitude: true, travelFee: true,
-      failureReason: true, assignedAt: true, collectedAt: true, deliveredAt: true,
+      failureReason: true, assignedAt: true, collectedAt: true, deliveredAt: true, trackLatitude: true, trackLongitude: true, trackedAt: true,
       zone: { select: { id: true, nameAr: true } },
       collector: { select: { id: true, user: person } },
     },
@@ -108,12 +109,14 @@ export const aptOut = ({ capacityKey: _k, homeVisit, quotedTotal, ...a }: AptRow
   quotedTotal: quotedTotal ? money(quotedTotal.toString()) : null,
   ...labWall(a.scheduledStart, timeZone),
   endTime: labWall(a.scheduledEnd, timeZone).time,
-  homeVisit: homeVisit && {
-    ...homeVisit,
-    latitude: homeVisit.latitude?.toString() ?? null,
-    longitude: homeVisit.longitude?.toString() ?? null,
-    travelFee: money(homeVisit.travelFee.toString()),
-  },
+  homeVisit: homeVisit && (({ trackLatitude: _la, trackLongitude: _lo, trackedAt: _at, ...hv }) => ({
+    ...hv,
+    latitude: hv.latitude?.toString() ?? null,
+    longitude: hv.longitude?.toString() ?? null,
+    travelFee: money(hv.travelFee.toString()),
+    /** late, and where the collector's phone last was while on the way (staff only) */
+    live: liveState(homeVisit, a.scheduledEnd),
+  }))(homeVisit),
 });
 
 const outOfScope = () => AppError.forbidden('OUT_OF_SCOPE', 'مش مسموحلك تشتغل على مواعيد الفرع ده.');
@@ -308,7 +311,7 @@ export async function cancelAppointment(db: TenantClient, p: Actor, apt: AptRow,
   await freeUp(db, apt, timeZone);
   await db.appointment.update({ where: { id: apt.id }, data: { status: 'CANCELLED', cancelledAt: new Date(), cancelReason: reason } });
   if (hv) {
-    await db.homeVisit.update({ where: { id: hv.id }, data: { status: 'CANCELLED' } });
+    await db.homeVisit.update({ where: { id: hv.id }, data: { status: 'CANCELLED', ...stopSharing } });
     await addEvent(db, p.tenantId, hv.id, 'CANCELLED', p.userId, { note: reason, actorType: p.actorType });
   }
 }

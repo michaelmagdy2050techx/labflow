@@ -27,6 +27,7 @@ import { Mailer } from '../messaging/mailer.js';
 import { Address, aptSelect, Phone, cancelAppointment, createBooking, moveAppointment, type Actor } from '../booking/appointments.controller.js';
 import { HHMM, labWall } from '../booking/clock.js';
 import { onlineSettings } from '../booking/online-settings.js';
+import { patientTrack } from '../booking/tracking.js';
 import { TenantRoute } from '../tenancy/surface.js';
 import { RequestContextStore } from '../tenancy/tenant-context.js';
 import { CurrentPatient, PatientGuard, PatientSessions, type PatientPrincipal } from './patient-session.js';
@@ -258,6 +259,23 @@ export class PortalController {
         const row = await db.appointment.findUniqueOrThrow({ where: { id: apt.id }, select: bookingSelect });
         return bookingOut(row, timeZone, settings.changeNoticeHours);
       });
+    });
+  }
+
+  /** How a home visit is going: the steps, the collector's first name and, while on the way, roughly how far. */
+  @Get('bookings/:id/track')
+  @UseGuards(PatientGuard)
+  @RequireFeature('module.home_collection')
+  track(@CurrentPatient() p: PatientPrincipal, @Param('id', ParseUUIDPipe) id: string) {
+    return this.db.read(p.tenantId, async (db) => {
+      const ids = await linkedIds(db, p.accountId);
+      const apt = await db.appointment.findFirst({
+        where: { id, type: 'HOME_COLLECTION', OR: [{ accountId: p.accountId }, { patientId: { in: ids } }] },
+        select: { homeVisit: { select: { id: true } } },
+      });
+      if (!apt?.homeVisit) throw notFound();
+      const { timeZone } = await labClock(db);
+      return patientTrack(db, apt.homeVisit.id, timeZone);
     });
   }
 

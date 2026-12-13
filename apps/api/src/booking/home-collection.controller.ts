@@ -1,4 +1,5 @@
-import { Body, Controller, Get, HttpCode, Param, ParseUUIDPipe, Post, Put, Query } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Param, ParseUUIDPipe, Post, Put, Query, Req } from '@nestjs/common';
+import type { Request } from 'express';
 import { ApiTags } from '@nestjs/swagger';
 import { z } from 'zod';
 import { AuditService } from '../audit/audit.service.js';
@@ -6,6 +7,7 @@ import type { StaffPrincipal } from '../auth/auth.types.js';
 import { CurrentStaff } from '../auth/guards.js';
 import { AppError } from '../common/app-error.js';
 import { Amount, money } from '../common/money.js';
+import { publicHost } from '../common/public-host.js';
 import { Meta, type RequestMeta } from '../common/request-meta.js';
 import { ZodPipe } from '../common/zod.pipe.js';
 import { TenantDb, type TenantClient } from '../database/tenant-db.service.js';
@@ -16,10 +18,12 @@ import { day } from '../inventory/stock.js';
 import { CurrentAccess, RequirePermission } from '../rbac/permission.guard.js';
 import { type Access, branchesWith, can } from '../rbac/rbac.service.js';
 import { TenantRoute } from '../tenancy/surface.js';
-import { aptOut, aptSelect, cancelAppointment, CREATE, DISPATCH, MANAGE, VIEW } from './appointments.controller.js';
+import { aptOut, aptSelect, cancelAppointment, Coord as RangedCoord, CREATE, DISPATCH, MANAGE, VIEW } from './appointments.controller.js';
 import { keyOf } from './capacity.js';
 import { addDays, labInstant, labWall } from './clock.js';
 import { uniqueDays, Window } from './schedule.controller.js';
+import { VisitTrackLinks } from './track-links.js';
+import { MIN_PING_MS, SHARING, stopSharing } from './tracking.js';
 import { addEvent, assign, unassign } from './visits.js';
 
 const CONFIGURE = 'homevisits.configure';
@@ -74,6 +78,7 @@ const StepBody = z
   .strict()
   .refine((b) => !!b.latitude === !!b.longitude, 'ابعت خط الطول والعرض مع بعض');
 const TaskQuery = z.object({ date: day.optional() });
+const PingBody = z.object({ latitude: RangedCoord(-90, 90), longitude: RangedCoord(-180, 180) }).strict();
 
 const zoneSelect = {
   id: true, branchId: true, nameAr: true, nameEn: true, area: true, travelFee: true, slotMinutes: true, capacityPerSlot: true, isActive: true,
@@ -127,6 +132,7 @@ export class HomeCollectionController {
   constructor(
     private readonly db: TenantDb,
     private readonly audit: AuditService,
+    private readonly links: VisitTrackLinks,
   ) {}
 
   @Get('zones')
@@ -303,6 +309,33 @@ export class HomeCollectionController {
     });
   }
 
+  /**
+   * A link the lab sends the patient (its own WhatsApp, or copied) to follow the visit: who is coming, whether
+   * they set off, roughly how far they are. A new link stops the old one.
+   */
+  @Post('visits/:id/track-link')
+  @HttpCode(200)
+  @RequirePermission(DISPATCH)
+  async trackLink(@CurrentStaff() p: StaffPrincipal, @CurrentAccess() a: Access, @Param('id', ParseUUIDPipe) id: string, @Req() req: Request, @Meta() meta: RequestMeta) {
+    return this.db.tx(p.tenantId, async (db) => {
+      const { timeZone } = await labClock(db);
+      const apt = await lockedVisit(db, a, id);
+      const hv = apt.homeVisit!;
+      if (['CANCELLED', 'FAILED', 'DELIVERED_TO_LAB'].includes(hv.status)) throw AppError.conflict('VISIT_CLOSED', 'الزيارة دي خلصت، مفيش حاجة تتابَع.');
+      const link = await this.links.issue(db, hv.id, apt.scheduledEnd, publicHost(req));
+      const lab = await db.tenant.findFirstOrThrow({ select: { nameAr: true } });
+      const when = apt.scheduledStart.toLocaleDateString('ar-EG-u-nu-latn', { weekday: 'long', day: 'numeric', month: 'long', timeZone });
+      await this.audit.record(p.tenantId, { actorType: 'STAFF', actorId: p.userId, action: 'home_visit.track_link', entityType: 'HomeVisit', entityId: hv.id, meta }, db);
+      return {
+        url: link.url,
+        expiresAt: link.expiresAt,
+        // nothing medical: the lab, the day and a link
+        message: `${lab.nameAr}: تقدر تتابع زيارة سحب العينة يوم ${when} من الرابط ده، وتعرف المندوب اتحرك ولا لسه:\n${link.url}`,
+        whatsappTo: hv.contactPhone ? hv.contactPhone.replace(/\D/g, '').replace(/^0(?=1\d{9}$)/, '20') : null,
+      };
+    });
+  }
+
   @Get('visits/:id/events')
   @RequirePermission(DISPATCH)
   async events(@CurrentStaff() p: StaffPrincipal, @CurrentAccess() a: Access, @Param('id', ParseUUIDPipe) id: string) {
@@ -384,6 +417,27 @@ export class CollectorTasksController {
     });
   }
 
+  /**
+   * Where the collector's phone is, sent every so often while they are on the way, and only then. Kept on the
+   * visit (just the last position) and cleared once they arrive or the visit ends.
+   */
+  @Post(':id/location')
+  @HttpCode(200)
+  @RequirePermission(COLLECT)
+  async location(@CurrentStaff() p: StaffPrincipal, @Param('id', ParseUUIDPipe) id: string, @Body(new ZodPipe(PingBody)) b: z.output<typeof PingBody>) {
+    return this.db.tx(p.tenantId, async (db) => {
+      const me = await profileOf(db, p.userId);
+      const hv = await db.homeVisit.findFirst({ where: { id, collectorId: me.id }, select: { status: true, trackedAt: true } });
+      if (!hv) throw AppError.notFound('VISIT_NOT_FOUND', 'الزيارة دي مش عليك.');
+      if (!SHARING.includes(hv.status)) return { saved: false, sharing: false };
+      const now = new Date();
+      if (hv.trackedAt && now.getTime() - hv.trackedAt.getTime() < MIN_PING_MS) return { saved: false, sharing: true };
+      await db.homeVisit.update({ where: { id }, data: { trackLatitude: b.latitude, trackLongitude: b.longitude, trackedAt: now } });
+      await db.collectorProfile.update({ where: { id: me.id }, data: { lastLatitude: b.latitude, lastLongitude: b.longitude, lastSeenAt: now } });
+      return { saved: true, sharing: true };
+    });
+  }
+
   @Post(':id/:step')
   @HttpCode(200)
   @RequirePermission(COLLECT)
@@ -411,6 +465,9 @@ export class CollectorTasksController {
       if (step === 'collect') data.collectedAt = now;
       if (step === 'deliver') Object.assign(data, { deliveredAt: now, deliveredToBranchId: apt.branchId });
       if (step === 'fail') data.failureReason = b.reason;
+      // the position is shared from setting off until arrival, and not kept after
+      if (step === 'start') Object.assign(data, b.latitude && b.longitude ? { trackLatitude: b.latitude, trackLongitude: b.longitude, trackedAt: now } : stopSharing);
+      else Object.assign(data, stopSharing);
       if (step === 'decline') {
         Object.assign(data, { collectorId: null, assignedAt: null, acceptedAt: null });
         await unassign(db, me.id, apt.scheduledStart, timeZone);
