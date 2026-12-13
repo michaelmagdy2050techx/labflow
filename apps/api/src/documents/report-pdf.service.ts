@@ -81,14 +81,15 @@ export class ReportPdfService {
   }
 
   private async extras(db: TenantClient, tenantId: string) {
-    const t = await db.tenant.findFirstOrThrow({ select: { timezone: true, tenantBrandings: { select: { logoFileId: true, reportFooterAr: true } } } });
+    const t = await db.tenant.findFirstOrThrow({ select: { timezone: true, tenantBrandings: { select: { logoFileId: true, reportFooterAr: true, primaryColor: true } } } });
     const b = t.tenantBrandings[0];
     let logo: string | null = null;
     if (b?.logoFileId) {
       const f = await this.files.get(db, tenantId, b.logoFileId).catch(() => null);
       if (f && IMAGE_TYPES.includes(f.mime)) logo = `data:${f.mime};base64,${f.bytes.toString('base64')}`;
     }
-    return { timeZone: t.timezone, logo, footerAr: b?.reportFooterAr?.trim() || null };
+    const color = b?.primaryColor && /^#[0-9a-f]{6}$/.test(b.primaryColor) ? b.primaryColor : null;
+    return { timeZone: t.timezone, logo, footerAr: b?.reportFooterAr?.trim() || null, color };
   }
 }
 

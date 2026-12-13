@@ -23,20 +23,20 @@ import { PortalModule } from './portal/portal.module.js';
 import { InventoryModule } from './inventory/inventory.module.js';
 import { DoctorsModule } from './doctors/doctors.module.js';
 import { DiscountsModule } from './discounts/discounts.module.js';
+import { BrandingModule } from './branding/branding.module.js';
 import { DocumentsModule } from './documents/documents.module.js';
 import { RegistrationController } from './public/registration.controller.js';
 import { RedisModule } from './redis/redis.module.js';
 import { TenancyModule } from './tenancy/tenancy.module.js';
 import { TenantSubscriptionController } from './subscription/tenant-subscription.controller.js';
-import { TenantProfileController } from './tenant-profile/tenant-profile.controller.js';
 
 @Module({})
 export class AppModule {
   static register(env: Env): DynamicModule {
     return {
       module: AppModule,
-      imports: [ConfigModule.forRoot(env), DatabaseModule, RedisModule, CryptoModule, AuditModule, TenancyModule, AuthModule, EntitlementsModule, RbacModule, MessagingModule, PlatformModule, LabModule, PatientsModule, ConsentsModule, CatalogModule, FinanceModule, LimsModule, InventoryModule, BookingModule, PortalModule, DoctorsModule, DiscountsModule, DocumentsModule],
-      controllers: [HealthController, TenantProfileController, RegistrationController, TenantSubscriptionController],
+      imports: [ConfigModule.forRoot(env), DatabaseModule, RedisModule, CryptoModule, AuditModule, TenancyModule, AuthModule, EntitlementsModule, RbacModule, MessagingModule, PlatformModule, LabModule, PatientsModule, ConsentsModule, CatalogModule, FinanceModule, LimsModule, InventoryModule, BookingModule, PortalModule, DoctorsModule, DiscountsModule, DocumentsModule, BrandingModule],
+      controllers: [HealthController, RegistrationController, TenantSubscriptionController],
       providers: [{ provide: APP_FILTER, useClass: HttpExceptionFilter }],
     };
   }

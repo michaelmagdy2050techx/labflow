@@ -13,6 +13,8 @@ export interface ReportExtras {
   logo: string | null;
   /** the lab's own text at the bottom of every report */
   footerAr: string | null;
+  /** the lab's colour (#rrggbb) for the line under the header and the lab's name; null: black */
+  color?: string | null;
   /** where the QR sends the reader: this lab's report check page */
   verifyUrl: string;
 }
@@ -41,6 +43,7 @@ export async function reportHtml(r: LoadedReport, x: ReportExtras, fontCss: stri
   const c = patientCopy(r);
   const tz = x.timeZone;
   const qr = await QRCode.toString(x.verifyUrl, { type: 'svg', margin: 0, errorCorrectionLevel: 'M' });
+  const tint = x.color && /^#[0-9a-f]{6}$/.test(x.color) ? x.color : '#111';
   const groups = new Map<string, typeof c.results>();
   for (const row of c.results) {
     const k = row.test.category?.nameAr ?? 'تحاليل أخرى';
@@ -85,10 +88,10 @@ ${fontCss}
 html,body{margin:0;padding:0}
 body{font-family:Cairo,sans-serif;font-size:9.5pt;line-height:1.45;color:#111;-webkit-print-color-adjust:exact}
 bdi{unicode-bidi:isolate}
-header{display:flex;justify-content:space-between;align-items:flex-start;gap:12pt;border-bottom:1.5pt solid #111;padding-bottom:8pt}
+header{display:flex;justify-content:space-between;align-items:flex-start;gap:12pt;border-bottom:1.5pt solid ${tint};padding-bottom:8pt}
 .brand{display:flex;align-items:center;gap:10pt}
 .brand img{max-height:48pt;max-width:120pt;object-fit:contain}
-h1{font-size:15pt;margin:0;line-height:1.25}
+h1{font-size:15pt;margin:0;line-height:1.25;color:${tint}}
 .en{display:block;font-size:7.5pt;color:#555;text-align:right}
 .branch{text-align:left;font-size:8pt;direction:rtl}
 .branch p{margin:0;text-align:end}

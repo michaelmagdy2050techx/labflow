@@ -779,7 +779,7 @@ model TenantBranding {
   logoFileId         String?  @db.Uuid
   faviconFileId      String?  @db.Uuid
   reportHeaderFileId String?  @db.Uuid
-  primaryColor       String   @default("#1E5EFF")
+  primaryColor       String?
   secondaryColor     String   @default("#0F172A")
   accentColor        String   @default("#E11D48")
   reportFooterAr     String?

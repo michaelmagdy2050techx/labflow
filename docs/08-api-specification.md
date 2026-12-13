@@ -74,6 +74,7 @@ Legend for the **Auth** column: `public` (tenant host, no login) · `patient` ·
 | GET | `/public/plans` | public (marketing host) |
 | POST | `/public/registrations` · `/public/registrations/otp` | public |
 | GET | `/public/tenant` (branding, names, locales, contact, enabled public features) | public (tenant host) |
+| GET | `/public/tenant/logo`: the lab's logo (cached one hour; `branding.logoUrl` changes with each new logo) | public (tenant host) |
 | GET | `/public/catalog/tests?q=&category=` · `/tests/{slug}` · `/packages` · `/packages/{slug}` · `/categories` | public |
 | GET | `/public/branches` · `/public/coverage/zone-for?lat=&lng=` | public |
 | GET | `/public/availability?type=BRANCH|HOME&resourceId=&from=&days=` | public |
@@ -89,8 +90,9 @@ Legend for the **Auth** column: `public` (tenant host, no login) · `patient` ·
 
 | Method | Path | Auth |
 | --- | --- | --- |
-| GET/PATCH | `/tenant/profile` · `/tenant/branding` [F:white_label] · `/tenant/settings` | staff:settings.manage / settings.branding |
-| POST | `/tenant/branding/logo` · `/favicon` · `/report-header` (upload) | staff:settings.branding |
+| GET/PATCH | `/tenant/profile` · `/tenant/settings` | staff:settings.manage |
+| GET/PUT | `/lab/branding` `{primaryColor, reportFooterAr}`: `primaryColor` is `#rrggbb` with contrast ≥ 4.5 against white (buttons carry white text), or `null` for the app's own colour; footer up to 300 characters and 4 lines, printed under every new report. Lab-wide only; audited | staff:settings.branding (all branches) |
+| PUT/DELETE | `/lab/branding/logo`: PNG, JPEG or WEBP as the raw body, up to 1 MB; stored encrypted; the old file is retired. Reports already made keep the logo they were made with | staff:settings.branding (all branches) |
 | GET/POST/DELETE | `/tenant/domains` · `/{id}` · `/{id}/verify` [F:custom_domain] | staff:settings.domains |
 | GET | `/tenant/subscription` · `/usage` · `/invoices` · `/invoices/{id}/pdf` | owner, staff:billing.manage |
 | POST | `/tenant/subscription/change-plan` · `/cancel` · `/resume` · `/invoices/{id}/pay` | owner, staff:billing.manage |
