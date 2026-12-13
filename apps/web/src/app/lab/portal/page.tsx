@@ -25,7 +25,8 @@ import {
 } from "../patient-kit";
 import { PrivacyTab } from "./privacy-tab";
 import { TrendList } from "../trends";
-import type { TrendSeries } from "../model";
+import type { TrendSeries, VisitTrack } from "../model";
+import { VisitProgress } from "../visit-progress";
 
 type Tab = "bookings" | "results" | "invoices" | "family" | "privacy";
 interface ResultItem {
@@ -210,6 +211,7 @@ function BookingCard({ b, currency, notice, onMove, onCancel }: { b: Booking; cu
       {b.items.length > 0 && <p className="mt-1 text-sm text-ink-2">{b.items.map((i) => i.nameAr).join("، ")}</p>}
       {b.quotedTotal && <p className="mt-1 text-sm">الإجمالي التقريبي: <b>{price(b.quotedTotal, currency)}</b></p>}
       {b.status === "CANCELLED" && b.cancelReason && <p className="mt-1 text-sm text-ink-3">{b.cancelReason}</p>}
+      {b.homeVisit && FOLLOW.includes(b.homeVisit.status) && <FollowVisit bookingId={b.id} />}
       {live && onMove && (
         b.canChange ? (
           <div className="mt-3 flex gap-2">
@@ -221,6 +223,23 @@ function BookingCard({ b, currency, notice, onMove, onCancel }: { b: Booking; cu
         )
       )}
     </article>
+  );
+}
+
+/** Home visit statuses worth following live in the portal: from a collector being set until the sample is taken. */
+const FOLLOW = ["ASSIGNED", "ACCEPTED", "EN_ROUTE", "ARRIVED", "COLLECTED"];
+
+function FollowVisit({ bookingId }: { bookingId: string }) {
+  const q = useQuery({
+    queryKey: ["portal-track", bookingId],
+    queryFn: () => portalApi.get<VisitTrack>(`/v1/portal/bookings/${bookingId}/track`),
+    refetchInterval: 30_000,
+  });
+  if (!q.data) return null;
+  return (
+    <div className="mt-3">
+      <VisitProgress t={q.data} />
+    </div>
   );
 }
 

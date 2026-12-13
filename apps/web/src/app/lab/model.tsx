@@ -1176,7 +1176,29 @@ export interface Appointment {
     failureReason: string | null;
     zone: { id: string; nameAr: string };
     collector: { id: string; user: { id: string; fullNameAr: string; phone: string | null } } | null;
+    /** late, and while on the way where the collector's phone last was (staff only) */
+    live: { late: boolean; position: { latitude: string; longitude: string; at: string; distanceKm: number | null } | null };
   } | null;
+}
+/** What a patient sees of a home visit: progress, no address or exact position. */
+export interface VisitTrack {
+  lab: string;
+  branch: { nameAr: string; phone: string | null };
+  visitNo: string;
+  date: string;
+  time: string;
+  endTime: string;
+  status: VisitStatus;
+  collector: string | null;
+  steps: { assignedAt: string | null; acceptedAt: string | null; enRouteAt: string | null; arrivedAt: string | null; collectedAt: string | null; deliveredAt: string | null };
+  late: boolean;
+  away: { km: number | null; at: string } | null;
+}
+export interface TrackLink {
+  url: string;
+  expiresAt: string;
+  message: string;
+  whatsappTo: string | null;
 }
 export interface AppointmentDay {
   date: string;

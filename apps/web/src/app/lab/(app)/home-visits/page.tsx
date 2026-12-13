@@ -4,9 +4,9 @@ import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { useState } from "react";
 import { Dialog } from "@/components/dialog";
-import { Button, Notice, Panel, Select } from "@/components/ui";
+import { Button, Notice, Panel, Select, Textarea } from "@/components/ui";
 import { errorText, labApi, useLab, useLabMutation } from "../../context";
-import { type Appointment, can, type DispatchBoard, Tag, visitStatusLabel, type VisitStatus, visitTone, type Zone } from "../../model";
+import { type Appointment, can, type DispatchBoard, fmtDate, Tag, type TrackLink, visitStatusLabel, type VisitStatus, visitTone, type Zone } from "../../model";
 import { mapLink, Timeline } from "./parts";
 import { clock, DayNav, DISPATCH, MANAGE, MoveForm, ReasonForm, todayIn } from "../appointments/booking";
 
@@ -27,11 +27,17 @@ export default function DispatchPage() {
   const [date, setDate] = useState(today);
   const [zoneId, setZoneId] = useState("");
   const [status, setStatus] = useState<VisitStatus | "">("");
-  const [dialog, setDialog] = useState<{ kind: "cancel" | "move" | "log"; apt: Appointment } | null>(null);
+  const [dialog, setDialog] = useState<{ kind: "cancel" | "move" | "log" | "track"; apt: Appointment } | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
   const qs = new URLSearchParams({ date, ...(zoneId ? { zoneId } : {}), ...(status ? { status } : {}) }).toString();
-  const board = useQuery({ queryKey: ["dispatch", qs], queryFn: () => labApi.get<DispatchBoard>(`/v1/home-collection/visits?${qs}`), enabled: can(c.access, DISPATCH) });
+  const board = useQuery({
+    queryKey: ["dispatch", qs],
+    queryFn: () => labApi.get<DispatchBoard>(`/v1/home-collection/visits?${qs}`),
+    enabled: can(c.access, DISPATCH),
+    // today's board follows the collectors on the way
+    refetchInterval: date === today ? 30_000 : false,
+  });
   const zones = useQuery({ queryKey: ["zones"], queryFn: () => labApi.get<{ items: Zone[] }>("/v1/home-collection/zones") });
   const assign = useLabMutation(
     ({ visitId, collectorId }: { visitId: string; collectorId: string }) => labApi.post<Appointment>(`/v1/home-collection/visits/${visitId}/assign`, { collectorId }),
@@ -177,6 +183,9 @@ export default function DispatchPage() {
       <Dialog open={dialog?.kind === "move"} onClose={() => setDialog(null)} title="تغيير ميعاد الزيارة" wide>
         {dialog?.kind === "move" && <MoveForm apt={dialog.apt} onDone={(a) => close(`الزيارة اتنقلت لـ ${a.date} الساعة ${clock(a.time)} ومستنية توزيع.`)} onCancel={() => setDialog(null)} />}
       </Dialog>
+      <Dialog open={dialog?.kind === "track"} onClose={() => setDialog(null)} title="رابط متابعة للمريض">
+        {dialog?.kind === "track" && <TrackLinkForm apt={dialog.apt} onClose={() => setDialog(null)} />}
+      </Dialog>
       <Dialog open={dialog?.kind === "log"} onClose={() => setDialog(null)} title="خط سير الزيارة">
         {dialog?.kind === "log" && <Timeline url={`/v1/home-collection/visits/${dialog.apt.homeVisit!.id}/events`} onClose={() => setDialog(null)} />}
       </Dialog>
@@ -184,7 +193,7 @@ export default function DispatchPage() {
   );
 }
 
-function Visit({ a, board, busy, onAssign, onDialog }: { a: Appointment; board: DispatchBoard; busy: boolean; onAssign: (collectorId: string) => void; onDialog: (k: "cancel" | "move" | "log") => void }) {
+function Visit({ a, board, busy, onAssign, onDialog }: { a: Appointment; board: DispatchBoard; busy: boolean; onAssign: (collectorId: string) => void; onDialog: (k: "cancel" | "move" | "log" | "track") => void }) {
   const c = useLab();
   const hv = a.homeVisit!;
   const [pick, setPick] = useState("");
@@ -196,6 +205,7 @@ function Visit({ a, board, busy, onAssign, onDialog }: { a: Appointment; board: 
         <span className="font-bold">{clock(a.time)}</span>
         <span className="font-medium">{a.patient.fullNameAr}</span>
         <Tag tone={visitTone[hv.status]}>{visitStatusLabel[hv.status]}</Tag>
+        {hv.live.late && <Tag tone="crit">متأخرة</Tag>}
         <Tag>{hv.zone.nameAr}</Tag>
         <span className="text-xs text-ink-3">
           <bdi dir="ltr">{hv.visitNo}</bdi>
@@ -213,6 +223,7 @@ function Visit({ a, board, busy, onAssign, onDialog }: { a: Appointment; board: 
         </a>
       </p>
       {hv.collector && <p className="text-sm">المندوب: {hv.collector.user.fullNameAr}</p>}
+      {hv.status === "EN_ROUTE" && <Whereabouts live={hv.live} />}
       {hv.failureReason && <p className="text-sm text-crit">السبب: {hv.failureReason}</p>}
       {a.order && (
         <p className="text-sm">
@@ -244,6 +255,7 @@ function Visit({ a, board, busy, onAssign, onDialog }: { a: Appointment; board: 
           </Link>
         )}
         <Button onClick={() => onDialog("log")}>خط السير</Button>
+        {!["CANCELLED", "FAILED", "DELIVERED_TO_LAB"].includes(hv.status) && <Button onClick={() => onDialog("track")}>رابط متابعة للمريض</Button>}
         {assignable && can(c.access, MANAGE, a.branchId) && <Button onClick={() => onDialog("move")}>غيّر الميعاد</Button>}
         {assignable && (
           <Button tone="danger" onClick={() => onDialog("cancel")}>
@@ -252,5 +264,88 @@ function Visit({ a, board, busy, onAssign, onDialog }: { a: Appointment; board: 
         )}
       </div>
     </li>
+  );
+}
+
+const ago = (iso: string) => {
+  const min = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 60_000));
+  return min === 0 ? "دلوقتي" : `من ${min} دقيقة`;
+};
+
+/** Where the collector on the way was last seen, from their own phone. Straight-line distance: no routing service. */
+function Whereabouts({ live }: { live: NonNullable<Appointment["homeVisit"]>["live"] }) {
+  if (!live.position) {
+    return <p className="text-sm text-ink-3" data-testid="live-none">المندوب في الطريق، بس موبايله مش بيشارك مكانه دلوقتي.</p>;
+  }
+  const p = live.position;
+  return (
+    <p className="text-sm" data-testid="live-position">
+      {p.distanceKm !== null ? (
+        <>
+          المندوب على بعد <bdi>{p.distanceKm}</bdi> كم من العنوان تقريباً (خط مستقيم)
+        </>
+      ) : (
+        "المندوب بيشارك مكانه"
+      )}
+      <span className="text-ink-3"> ، آخر تحديث {ago(p.at)}</span> ،{" "}
+      <a href={`https://www.google.com/maps/search/?api=1&query=${p.latitude},${p.longitude}`} target="_blank" rel="noreferrer" className="text-cobalt hover:underline">
+        مكانه على الخريطة
+      </a>
+    </p>
+  );
+}
+
+/** Makes the patient's "follow your visit" link. A new one stops the old, so it is made on request, not on open. */
+function TrackLinkForm({ apt, onClose }: { apt: Appointment; onClose: () => void }) {
+  const [copied, setCopied] = useState(false);
+  const make = useLabMutation(() => labApi.post<TrackLink>(`/v1/home-collection/visits/${apt.homeVisit!.id}/track-link`), () => setCopied(false));
+  const link = make.data;
+  const copy = async () => {
+    if (!link) return;
+    try {
+      await navigator.clipboard.writeText(link.message);
+      setCopied(true);
+    } catch {
+      setCopied(false);
+    }
+  };
+  if (!link) {
+    return (
+      <div className="space-y-3 text-sm">
+        <p className="text-ink-2">
+          المريض يفتح الرابط ويشوف الزيارة وصلت لفين: اتوزعت، المندوب اتحرك، على بعد قد إيه تقريباً، ووصل ولا لسه. مش بيبان فيه العنوان ولا مكان المندوب بالظبط ولا أي تحاليل.
+        </p>
+        <p className="text-ink-3">لو كنت عملت رابط قبل كده للزيارة دي، الجديد هيوقفه.</p>
+        {make.isError && <Notice>{errorText(make.error)}</Notice>}
+        <div className="flex justify-end gap-2">
+          <Button onClick={onClose}>رجوع</Button>
+          <Button tone="primary" busy={make.isPending} onClick={() => make.mutate()}>
+            اعمل الرابط
+          </Button>
+        </div>
+      </div>
+    );
+  }
+  return (
+    <div className="space-y-3">
+      <p className="text-sm text-ink-2">ابعت الرسالة دي للمريض. الرابط شغال لحد {fmtDate(link.expiresAt, true)}.</p>
+      <Textarea readOnly value={link.message} rows={5} aria-label="الرسالة" data-testid="track-message" onFocus={(e) => e.currentTarget.select()} />
+      {copied && <Notice tone="ok">الرسالة اتنسخت.</Notice>}
+      <div className="flex flex-wrap justify-end gap-2">
+        <Button onClick={onClose}>قفل</Button>
+        <Button onClick={copy}>انسخ الرسالة</Button>
+        {link.whatsappTo && (
+          <a
+            href={`https://wa.me/${link.whatsappTo}?text=${encodeURIComponent(link.message)}`}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center rounded-md bg-cobalt px-3.5 py-2 text-sm font-medium text-white hover:bg-cobalt-ink"
+          >
+            افتح واتساب
+          </a>
+        )}
+      </div>
+      <p className="text-xs text-ink-3">&quot;افتح واتساب&quot; بيفتح محادثة مع رقم المريض والرسالة جاهزة، والإرسال بيبقى منك. النظام مش متوصل بواتساب.</p>
+    </div>
   );
 }
