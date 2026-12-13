@@ -26,6 +26,7 @@ describe('home visit tracking', () => {
   let profile: string;
   const tomorrow = labDay(1);
   const email = 'track.family@example.com';
+  const days = new Map<string, string>();
 
   const visitor = (lab: SeededLab = s) => new HostClient(t.app, lab.lab.host);
   const signIn = async (address: string) => {
@@ -44,8 +45,10 @@ describe('home visit tracking', () => {
     expect(v.status).toBe(201);
     expect((await s.owner.post(`/api/v1/home-collection/visits/${v.body.homeVisit.id}/assign`, { collectorId: profile })).status).toBe(200);
     expect((await collector.c.post(`/api/v1/collector/tasks/${v.body.homeVisit.id}/accept`, {})).status).toBe(200);
-    const start = new Date(Date.now() + 60_000);
+    // the day comes: it started a second ago (so it is "today" in the lab even just before midnight)
+    const start = new Date(Date.now() - 1000);
     await t.platformDb.appointment.update({ where: { id: v.body.id }, data: { scheduledStart: start, scheduledEnd: new Date(start.getTime() + 3_600_000) } });
+    days.set(v.body.id, new Intl.DateTimeFormat('en-CA', { timeZone: TZ }).format(start));
     return { aptId: v.body.id as string, vid: v.body.homeVisit.id as string };
   };
   const step = (vid: string, name: string, body: Record<string, unknown> = {}, c = collector.c) => c.post(`/api/v1/collector/tasks/${vid}/${name}`, body);
@@ -53,7 +56,7 @@ describe('home visit tracking', () => {
   /** lets the next ping through without waiting for the minimum gap */
   const age = (vid: string, ms: number) => t.platformDb.homeVisit.update({ where: { id: vid }, data: { trackedAt: new Date(Date.now() - ms) } });
   const boardItem = async (aptId: string) => {
-    const b = await s.owner.get(`/api/v1/home-collection/visits?date=${labDay(0)}`);
+    const b = await s.owner.get(`/api/v1/home-collection/visits?date=${days.get(aptId)}`);
     return b.body.items.find((x: { id: string }) => x.id === aptId);
   };
 
@@ -175,7 +178,7 @@ describe('home visit tracking', () => {
   it('marks a visit late once its window passes, clears the position when it fails, and closes the link', async () => {
     const v = await visitNow('11:00');
     expect((await step(v.vid, 'start', FAR)).status).toBe(200);
-    await t.platformDb.appointment.update({ where: { id: v.aptId }, data: { scheduledStart: new Date(Date.now() - 30 * 60_000), scheduledEnd: new Date(Date.now() - 60_000) } });
+    await t.platformDb.appointment.update({ where: { id: v.aptId }, data: { scheduledStart: new Date(Date.now() - 2000), scheduledEnd: new Date(Date.now() - 1000) } });
     expect((await boardItem(v.aptId)).homeVisit.live).toMatchObject({ late: true, position: { latitude: '30.08' } });
     const token = (await s.owner.post(`/api/v1/home-collection/visits/${v.vid}/track-link`, {})).body.url.split('#t=')[1];
     expect((await visitor().post('/api/v1/public/track', { token })).body.late).toBe(true);

@@ -132,6 +132,8 @@ export async function recomputeCalculated(db: TenantClient, tenantId: string, or
         valueNumeric: value?.toString() ?? null, unit: range?.unit ?? r.test.defaultUnit, flag, isCritical: isCriticalFlag(flag),
         referenceRangeId: range?.id ?? null, refLow: range?.low?.toString() ?? null, refHigh: range?.high?.toString() ?? null, refText: rangeText(range),
         status, source: 'CALCULATED', currentVersion: version, enteredAt: new Date(), enteredById: null, measuredAt: new Date(),
+        // a new value is a new critical value: whoever was told about the old one has not heard this one
+        criticalNotifiedAt: null, criticalNotifiedById: null, criticalNotifiedTo: null, criticalEscalatedAt: null,
       },
     });
     await db.resultVersion.create({

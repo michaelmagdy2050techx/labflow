@@ -14,6 +14,7 @@ export const TENANT_MODELS = new Set<string>([
   'CollectorZone',
   'ContainerType',
   'CoverageZone',
+  'CriticalCall',
   'DataSubjectRequest',
   'Discount',
   'DiscountTarget',

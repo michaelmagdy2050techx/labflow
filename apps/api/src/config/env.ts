@@ -40,6 +40,11 @@ export const envSchema = z
     /** Lab staff session (12 h). */
     STAFF_REFRESH_TTL_SECONDS: z.coerce.number().int().positive().default(12 * 3600),
     COOKIE_SECURE: bool.optional(),
+    /**
+     * Port the lab's web pages are served on, for links in messages sent by background jobs (no request to copy
+     * the host from). Leave empty when the site is on the standard port, as in production.
+     */
+    PUBLIC_WEB_PORT: z.preprocess((v) => (v === '' ? undefined : v), z.coerce.number().int().min(1).max(65535).optional()),
     /** Run the subscription lifecycle job in this process (one instance is elected by a Redis lock). */
     RUN_SCHEDULER: bool.default(true),
     /** Product name used in outgoing messages (temporary platform name; never a tenant's name). */

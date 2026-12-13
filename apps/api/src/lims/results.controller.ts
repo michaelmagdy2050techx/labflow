@@ -49,7 +49,6 @@ const DecisionBody = z
   .object({ decision: z.enum(['APPROVED', 'RETURNED']), comment: text(300) })
   .strict()
   .refine((b) => b.decision === 'APPROVED' || b.comment, { path: ['comment'], message: 'اكتب سبب الرجوع عشان اللي هيعدّل يعرف' });
-const CriticalBody = z.object({ notifiedTo: z.string().trim().min(3, 'اكتب اسم اللي اتبلّغ وصفته').max(120), note: text(300) }).strict();
 const ReleaseBody = z.object({ allowUnpaid: z.boolean().default(false), notifyPatient: z.boolean().default(true) }).strict();
 const WorklistQuery = z.object({
   branchId: z.uuid().optional(),
@@ -229,20 +228,6 @@ export class ResultsController {
     });
   }
 
-  /** Records who was told about a critical value and when; required before a critical result is approved. */
-  @Post('results/:id/critical-notification')
-  @HttpCode(200)
-  @RequirePermission('results.enter')
-  async critical(@CurrentStaff() p: StaffPrincipal, @CurrentAccess() a: Access, @Param('id', ParseUUIDPipe) id: string, @Body(new ZodPipe(CriticalBody)) b: z.output<typeof CriticalBody>, @Meta() meta: RequestMeta) {
-    return this.db.tx(p.tenantId, async (db) => {
-      const r = await this.lock(db, id, a, 'results.enter');
-      if (!r.isCritical) throw AppError.conflict('NOT_CRITICAL', 'النتيجة دي مش حرجة.');
-      await db.result.update({ where: { id }, data: { criticalNotifiedAt: new Date(), criticalNotifiedById: p.userId, criticalNotifiedTo: b.note ? `${b.notifiedTo} — ${b.note}` : b.notifiedTo } });
-      await this.audit.record(p.tenantId, { actorType: 'STAFF', actorId: p.userId, action: 'result.critical_notified', entityType: 'Result', entityId: id, metadata: { notifiedTo: b.notifiedTo }, meta }, db);
-      return this.orderSheet(db, r.orderId, a);
-    });
-  }
-
   /** Technical review by a second person. Returning keeps the value and asks the technician to check it. */
   @Post('results/:id/review')
   @HttpCode(200)
@@ -410,15 +395,15 @@ export class ResultsController {
       const places = b.value.split('.')[1]?.length ?? 0;
       if (places > r.test.decimals) throw AppError.badRequest('VALUE_INVALID', r.test.decimals ? `التحليل ده بيتكتب بـ ${r.test.decimals} خانات عشرية بالكتير.` : 'التحليل ده بيتكتب رقم صحيح.');
       const flag = numericFlag(new Decimal(b.value), range);
-      return { valueNumeric: b.value, valueText: null, optionId: null, unit, flag, isCritical: isCriticalFlag(flag), ...snap(range), criticalNotifiedAt: null, criticalNotifiedById: null, criticalNotifiedTo: null };
+      return { valueNumeric: b.value, valueText: null, optionId: null, unit, flag, isCritical: isCriticalFlag(flag), ...snap(range), criticalNotifiedAt: null, criticalNotifiedById: null, criticalNotifiedTo: null, criticalEscalatedAt: null };
     }
     if (r.test.resultType === 'OPTION') {
       const opt = r.test.testOptions.find((o) => o.id === b.optionId);
       if (!opt) throw AppError.badRequest('VALUE_REQUIRED', 'اختار النتيجة من القايمة.');
-      return { valueNumeric: null, valueText: null, optionId: opt.id, unit: null, flag: opt.isAbnormal ? ('ABNORMAL' as const) : ('NORMAL' as const), isCritical: false, ...snap(range), criticalNotifiedAt: null, criticalNotifiedById: null, criticalNotifiedTo: null };
+      return { valueNumeric: null, valueText: null, optionId: opt.id, unit: null, flag: opt.isAbnormal ? ('ABNORMAL' as const) : ('NORMAL' as const), isCritical: false, ...snap(range), criticalNotifiedAt: null, criticalNotifiedById: null, criticalNotifiedTo: null, criticalEscalatedAt: null };
     }
     if (!b.text) throw AppError.badRequest('VALUE_REQUIRED', 'اكتب النتيجة.');
-    return { valueNumeric: null, valueText: b.text, optionId: null, unit, flag: null, isCritical: false, ...snap(range), criticalNotifiedAt: null, criticalNotifiedById: null, criticalNotifiedTo: null };
+    return { valueNumeric: null, valueText: b.text, optionId: null, unit, flag: null, isCritical: false, ...snap(range), criticalNotifiedAt: null, criticalNotifiedById: null, criticalNotifiedTo: null, criticalEscalatedAt: null };
   }
 
   private async lock(db: TenantClient, id: string, a: Access, permission: string) {

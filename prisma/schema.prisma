@@ -729,6 +729,7 @@ model Tenant {
   results                    Result[]
   resultVersions             ResultVersion[]
   resultApprovals            ResultApproval[]
+  criticalCalls              CriticalCall[]
   reports                    Report[]
   reportAccessLinks          ReportAccessLink[]
   invoices                   Invoice[]
@@ -1124,6 +1125,7 @@ model User {
   specimensRejected       Specimen[]             @relation("SpecimenRejectedBy")
   resultsEntered          Result[]               @relation("ResultEnteredBy")
   criticalResultsNotified Result[]               @relation("ResultCriticalNotifiedBy")
+  criticalCalls           CriticalCall[]         @relation("CriticalCallBy")
   cashSessionsOpened      CashSession[]          @relation("CashOpenedBy")
   cashSessionsClosed      CashSession[]          @relation("CashClosedBy")
   cashSessionsReconciled  CashSession[]          @relation("CashReconciledBy")
@@ -2337,6 +2339,8 @@ model Result {
   criticalNotifiedAt   DateTime?
   criticalNotifiedById String?      @db.Uuid
   criticalNotifiedTo   String?
+  /// when the lab's managers were emailed that nobody had been told about this critical value yet
+  criticalEscalatedAt  DateTime?
   source               ResultSource @default(MANUAL)
   instrumentId         String?      @db.Uuid
   comment              String?
@@ -2361,6 +2365,7 @@ model Result {
   criticalNotifiedBy User?               @relation("ResultCriticalNotifiedBy", fields: [tenantId, criticalNotifiedById], references: [tenantId, id], onDelete: Restrict)
   resultVersions     ResultVersion[]
   resultApprovals    ResultApproval[]
+  criticalCalls      CriticalCall[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, orderItemId])
@@ -2390,6 +2395,49 @@ model ResultVersion {
 
   @@unique([tenantId, id])
   @@unique([tenantId, resultId, version])
+}
+
+enum CriticalRecipient {
+  DOCTOR
+  PATIENT
+  NURSE
+  OTHER
+}
+
+enum CriticalCallMethod {
+  PHONE
+  IN_PERSON
+  OTHER
+}
+
+enum CriticalCallOutcome {
+  REACHED
+  NO_ANSWER
+}
+
+/// Every attempt to tell someone about a critical value, reached or not. Append-only.
+model CriticalCall {
+  id            String              @id @default(uuid(7)) @db.Uuid
+  tenantId      String              @db.Uuid
+  resultId      String              @db.Uuid
+  resultVersion Int
+  recipient     CriticalRecipient
+  name          String
+  phone         String?
+  method        CriticalCallMethod
+  outcome       CriticalCallOutcome
+  /// the person repeated the value back (required when reached)
+  readBack      Boolean             @default(false)
+  note          String?
+  byId          String              @db.Uuid
+  at            DateTime            @default(now())
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  result Result @relation(fields: [tenantId, resultId], references: [tenantId, id], onDelete: Restrict)
+  by     User   @relation("CriticalCallBy", fields: [tenantId, byId], references: [tenantId, id], onDelete: Restrict)
+
+  @@unique([tenantId, id])
+  @@index([tenantId, resultId, at])
 }
 
 model ResultApproval {

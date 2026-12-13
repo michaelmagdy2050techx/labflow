@@ -174,7 +174,7 @@ describe('specimens and results', () => {
     sh = (await supervisor.post(`/api/v1/results/${glu}/review`, { decision: 'APPROVED' })).body;
     expect(result(sh, 'GLU').status).toBe('TECHNICALLY_REVIEWED');
     expect((await reviewer.post(`/api/v1/results/${glu}/approve`, { decision: 'APPROVED' })).body.error.code).toBe('CRITICAL_NOT_NOTIFIED');
-    await tech.post(`/api/v1/results/${glu}/critical-notification`, { notifiedTo: 'د. أحمد، الطبيب المعالج', note: 'تليفونياً' });
+    await tech.post(`/api/v1/results/${glu}/critical-calls`, { recipient: 'DOCTOR', name: 'د. أحمد', method: 'PHONE', outcome: 'REACHED', readBack: true });
     sh = (await reviewer.post(`/api/v1/results/${glu}/approve`, { decision: 'APPROVED' })).body;
     expect(result(sh, 'GLU').status).toBe('APPROVED');
     expect((await tech.put(`/api/v1/results/${glu}`, { value: '31', version: 1 })).body.error.code).toBe('RESULT_LOCKED');
