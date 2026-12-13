@@ -22,6 +22,7 @@ import { maskEmail, noConsent, type NoticeOutcome, type PreparedNotice, ResultNo
 import { publicHost } from '../common/public-host.js';
 import { dec, person, resultOut, resultSelect, sortResults } from './result-shape.js';
 import { isCriticalFlag, numericFlag, pickRange, type RangeRow, rangeText } from './reference.js';
+import { previousValues, readableResults } from './trends.js';
 
 const text = (max: number) =>
   z
@@ -458,6 +459,8 @@ export class ResultsController {
       const who = await patientAt(db, id, r.specimen?.id ?? null);
       preview.set(r.id, rangeText(pickRange(await approvedRanges(db, r.test.id), who.sex, who.ageDays)));
     }
+    // what the patient was last given for each test, so whoever enters or checks a value can compare
+    const before = await previousValues(db, { id, patientId: o.patient.id, createdAt: o.createdAt }, [...new Set(rows.map((r) => r.test.id))], readableResults(a));
     const { patient, ...order } = o;
     const { email, ...who } = patient;
     const allowed = await messagesAllowed(db, patient.id);
@@ -470,7 +473,12 @@ export class ResultsController {
       reports,
       notifications,
       ...extra,
-      results: sortResults(rows).map((r) => ({ ...resultOut(r), refText: r.refText ?? preview.get(r.id) ?? null })),
+      results: sortResults(rows).map((r) => ({
+        ...resultOut(r),
+        refText: r.refText ?? preview.get(r.id) ?? null,
+        previous: before.found.get(r.test.id) ?? null,
+        previousElsewhere: before.elsewhere.has(r.test.id),
+      })),
     };
   }
 }

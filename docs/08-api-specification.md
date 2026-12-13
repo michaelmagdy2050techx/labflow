@@ -111,6 +111,7 @@ Legend for the **Auth** column: `public` (tenant host, no login) · `patient` ·
 | GET/PUT | `/patients/{id}/medical-profile` | staff:patients.medical |
 | GET/POST | `/patients/{id}/notes` | staff:patients.notes.read / write |
 | GET/POST | `/patients/{id}/family` · DELETE `/patients/{id}/family/{patientId}` | staff:patients.update |
+| GET | `/patients/{id}/trends?testId=` values the patient was given (released or amended), one series per test and unit, oldest first, with the flag and normal range of each value; only orders the reader may open; each view is audited | staff:results.read |
 | GET | `/patients/{id}/consents` (privacy policy, result messages, offers: state incl. never decided; doctor access per doctor; history with who recorded each decision) | staff:patients.read |
 | POST | `/patients/{id}/consents` `{type, granted, doctorId?, expiresOn?, policyVersion?}`: a new append-only entry, `changed: false` when nothing changes | staff:patients.consents |
 | GET | `/privacy-policy` · `/privacy-policy/versions/{version}` | staff:patients.read or settings.manage |
@@ -167,6 +168,7 @@ Legend for the **Auth** column: `public` (tenant host, no login) · `patient` ·
 | POST | `/specimens/{id}/collect` · `/receive` (scan) · `/reject` · `/request-recollection` · `/aliquot` · `/store` · `/send-out` · `/dispose` | staff:specimens.* |
 | GET | `/lab/worklists?section=&instrumentId=&status=` | staff:lab.process |
 | GET | `/results?status=&branchId=&testId=&critical=` | staff:results.read |
+| GET | `/orders/{id}/results`: the result sheet; each result carries `previous` (the value last given for that test in an earlier order the reader may open) and `previousElsewhere` (an earlier value exists only in an order the reader may not open) | staff:results.read |
 | PUT | `/results/{id}` (value, unit, comment; If-Match) · POST `/results/bulk` | staff:results.enter |
 | POST | `/results/{id}/critical-notification` (who was called, when) | staff:results.enter |
 | POST | `/results/{id}/technical-review` (approve/return) | staff:results.review |
@@ -191,6 +193,7 @@ Built so far on the lab's host, behind `module.online_booking`. The session is t
 | GET/POST | `/portal/bookings` · POST `/portal/bookings/{id}/reschedule` · `/portal/bookings/{id}/cancel` | Re-priced on the server; the lab's notice and open-booking rules apply |
 | GET | `/portal/results` · `/portal/results/{orderId}` | Released, non-revoked reports of linked people; each view is audited |
 | GET | `/portal/invoices` · `/portal/invoices/{id}` | Read-only bills: lines, payments that took money, processed refunds, what is still owed. No staff names, card references or the lab's reasons |
+| GET | `/portal/trends/{patientId}` | Results over time for a person on the account: released values only, as the reports show them; audited |
 | GET/POST | `/portal/consents` | Consents of the people on the account. Agreeing to the privacy policy needs the version read; doctor access can only be stopped here (granted at the lab) |
 
 Records the lab already holds under the account's email are **not** linked at sign-in. Sign-in files one request per
@@ -201,7 +204,7 @@ record, and the record stays hidden from the account until staff approve it:
 | GET | `/portal-links?status=PENDING\|APPROVED\|REJECTED` · `/portal-links/summary` | staff:patients.update |
 | POST | `/portal-links/{id}/approve` (relation to the account holder) · `/portal-links/{id}/reject` (also unlinks an approved record) | staff:patients.update |
 
-Planned, not built yet: removing family members, home-visit tracking, trends, report PDF download, online payment
+Planned, not built yet: removing family members, home-visit tracking, report PDF download, online payment
 (`/invoices/{id}/pay`, needs a payment gateway account), doctor access to results (consents are recorded already), data export and erasure, notification
 settings and push devices.
 
