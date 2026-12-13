@@ -10,6 +10,7 @@ import { Button, Field, Input, Notice, Panel, Select, Textarea } from "@/compone
 import { ApiError } from "@/lib/api";
 import { errorText, labApi, useLab, useLabMutation } from "../../../context";
 import { noticeText, PatientNotices } from "../notices";
+import { PreviousLine, TrendList } from "../../../trends";
 import {
   ageText,
   can,
@@ -19,6 +20,7 @@ import {
   type LabResult,
   type ResultFlag,
   type ResultSheet,
+  type TrendSeries,
   resultStatusLabel,
   resultTone,
   priorityLabel,
@@ -38,6 +40,7 @@ export default function ResultsPage() {
   const [deciding, setDeciding] = useState<{ r: LabResult; kind: "review" | "approve" } | null>(null);
   const [amending, setAmending] = useState<LabResult | null>(null);
   const [history, setHistory] = useState<LabResult | null>(null);
+  const [trend, setTrend] = useState<LabResult | null>(null);
   const [bulkMsg, setBulkMsg] = useState<string | null>(null);
   const [notify, setNotify] = useState(true);
   const [amendNotice, setAmendNotice] = useState<ResultSheet | null>(null);
@@ -147,6 +150,7 @@ export default function ResultsPage() {
                 onDecide={(kind) => setDeciding({ r, kind })}
                 onAmend={() => setAmending(r)}
                 onHistory={() => setHistory(r)}
+                onTrend={() => setTrend(r)}
               />
             ))}
           </ul>
@@ -173,6 +177,7 @@ export default function ResultsPage() {
       <DecisionDialog d={deciding} onClose={() => setDeciding(null)} />
       <AmendDialog r={amending} notifiable={!o.patient.messagesAllowed ? "no_consent" : o.patient.email ? "yes" : "no_email"} onClose={() => setAmending(null)} onDone={(s) => { release.reset(); setAmendNotice(s); }} />
       <HistoryDialog r={history} onClose={() => setHistory(null)} />
+      <TrendDialog patientId={o.patient.id} r={trend} onClose={() => setTrend(null)} />
       <Dialog open={release.error instanceof ApiError && release.error.code === "BALANCE_DUE" && !release.isPending} onClose={() => { if (release.isError) release.reset(); }} title="فيه فلوس على الطلب">
         <p className="text-sm text-ink-2">
           لسه باقي <Money amount={o.balanceDue} currency={currencyLabel(c.lab.currency)} /> على الطلب ده. تصدر النتايج برضه؟
@@ -188,7 +193,7 @@ export default function ResultsPage() {
   );
 }
 
-function ResultLine({ r, orderId, branch, onDecide, onAmend, onHistory }: { r: LabResult; orderId: string; branch: string; onDecide: (k: "review" | "approve") => void; onAmend: () => void; onHistory: () => void }) {
+function ResultLine({ r, orderId, branch, onDecide, onAmend, onHistory, onTrend }: { r: LabResult; orderId: string; branch: string; onDecide: (k: "review" | "approve") => void; onAmend: () => void; onHistory: () => void; onTrend: () => void }) {
   const c = useLab();
   const editable = (r.status === "PENDING" || r.status === "ENTERED" || r.status === "TECHNICALLY_REVIEWED") && r.test.resultType !== "CALCULATED";
   const atLab = !r.specimen || AT_LAB.includes(r.specimen.status);
@@ -211,7 +216,7 @@ function ResultLine({ r, orderId, branch, onDecide, onAmend, onHistory }: { r: L
       </div>
       <div className="min-w-0">
         {canEnter ? (
-          <EntryForm key={`${r.currentVersion}-${r.status}`} r={r} orderId={orderId} />
+          <EntryForm key={`${r.currentVersion}-${r.status}`} r={r} orderId={orderId} onTrend={onTrend} />
         ) : (
           <div className="flex flex-wrap items-center gap-2">
             <span className={`text-base font-semibold ${r.flag && r.flag !== "NORMAL" ? "text-crit" : ""}`} data-testid="value">
@@ -222,6 +227,7 @@ function ResultLine({ r, orderId, branch, onDecide, onAmend, onHistory }: { r: L
           </div>
         )}
         {r.comment && !canEnter && <p className="mt-1 text-xs text-ink-2">ملاحظة: {r.comment}</p>}
+        {!canEnter && <PreviousLine previous={r.previous} elsewhere={r.previousElsewhere} current={r.valueNumeric} unit={unit} decimals={r.test.decimals} onTrend={onTrend} />}
       </div>
       <div className="text-xs text-ink-2">
         {r.refText ? (
@@ -267,7 +273,7 @@ function ResultLine({ r, orderId, branch, onDecide, onAmend, onHistory }: { r: L
   );
 }
 
-function EntryForm({ r }: { r: LabResult; orderId: string }) {
+function EntryForm({ r, onTrend }: { r: LabResult; orderId: string; onTrend: () => void }) {
   const [value, setValue] = useState(r.valueNumeric ?? "");
   const [optionId, setOptionId] = useState(r.optionId ?? "");
   const [text, setText] = useState(r.valueText ?? "");
@@ -319,6 +325,7 @@ function EntryForm({ r }: { r: LabResult; orderId: string }) {
           </button>
         )}
       </div>
+      <PreviousLine previous={r.previous} elsewhere={r.previousElsewhere} current={t === "NUMERIC" && /^-?\d+(\.\d+)?$/.test(value.trim()) ? value.trim() : null} unit={r.unit ?? r.test.defaultUnit} decimals={r.test.decimals} onTrend={onTrend} />
       {showComment && <Input aria-label={`ملاحظة على ${r.test.nameAr}`} placeholder="ملاحظة بتظهر في التقرير" value={comment} maxLength={500} onChange={(e) => setComment(e.target.value)} />}
       {save.isError && <p className="text-xs text-crit" role="alert">{why(save.error)}</p>}
     </form>
@@ -503,6 +510,33 @@ function HistoryDialog({ r, onClose }: { r: LabResult | null; onClose: () => voi
             </li>
           ))}
         </ol>
+      )}
+      <div className="mt-4 flex justify-end">
+        <Button onClick={onClose}>قفل</Button>
+      </div>
+    </Dialog>
+  );
+}
+
+/** How this test moved for the patient across their released results (each opening is on record). */
+function TrendDialog({ patientId, r, onClose }: { patientId: string; r: LabResult | null; onClose: () => void }) {
+  const q = useQuery({
+    queryKey: ["trends", patientId, r?.test.id],
+    queryFn: () => labApi.get<{ series: TrendSeries[] }>(`/v1/patients/${patientId}/trends?testId=${r!.test.id}`),
+    enabled: !!r,
+  });
+  const first = q.data?.series[0];
+  return (
+    <Dialog open={!!r} onClose={onClose} wide title={r ? `تطوّر ${r.test.nameAr}` : ""}>
+      {q.isPending ? (
+        <p className="text-sm text-ink-3">جاري التحميل…</p>
+      ) : q.isError ? (
+        <Notice>{errorText(q.error)}</Notice>
+      ) : (
+        <>
+          <p className="mb-2 text-xs text-ink-3">القيم اللي اتسلّمت للمريض بس (اللي اتصدرت). النتيجة اللي على الشاشة دي مش هتظهر هنا قبل ما تتصدر.</p>
+          <TrendList series={q.data.series} initial={first ? `${first.test.id}|${first.unit ?? ""}` : undefined} orderHref={(id) => `/results/${id}`} />
+        </>
       )}
       <div className="mt-4 flex justify-end">
         <Button onClick={onClose}>قفل</Button>

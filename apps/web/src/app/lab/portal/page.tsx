@@ -24,6 +24,8 @@ import {
   why,
 } from "../patient-kit";
 import { PrivacyTab } from "./privacy-tab";
+import { TrendList } from "../trends";
+import type { TrendSeries } from "../model";
 
 type Tab = "bookings" | "results" | "invoices" | "family" | "privacy";
 interface ResultItem {
@@ -292,7 +294,9 @@ function Results({ onOpen }: { onOpen: (orderId: string) => void }) {
       </div>
     );
   }
+  const people = [...new Map(q.data.items.map((r) => [r.patient.id, r.patient])).values()];
   return (
+    <div className="space-y-6">
     <ul className="space-y-2">
       {q.data.items.map((r) => (
         <li key={r.id}>
@@ -309,6 +313,34 @@ function Results({ onOpen }: { onOpen: (orderId: string) => void }) {
         </li>
       ))}
     </ul>
+    <Trends people={people} />
+    </div>
+  );
+}
+
+/** How each test moved across visits, for one person on the account at a time. */
+function Trends({ people }: { people: { id: string; fullNameAr: string }[] }) {
+  const [who, setWho] = useState(people[0]?.id ?? "");
+  const q = useQuery({ queryKey: ["portal-trends", who], queryFn: () => portalApi.get<{ series: TrendSeries[] }>(`/v1/portal/trends/${who}`), enabled: !!who });
+  if (!who) return null;
+  return (
+    <section className="rounded-lg border border-line bg-paper p-4" data-testid="portal-trends">
+      <h2 className="font-semibold">تطوّر النتايج</h2>
+      <p className="mt-1 text-sm text-ink-2">قيم كل تحليل على مر الزيارات، زي ما طلعت في التقارير. اضغط على التحليل عشان تشوف الرسم.</p>
+      {people.length > 1 && (
+        <div className="mt-3 flex flex-wrap gap-2" role="group" aria-label="مين">
+          {people.map((p) => (
+            <button key={p.id} type="button" aria-pressed={who === p.id} onClick={() => setWho(p.id)} className="rounded-full border border-line px-3 py-1 text-sm aria-pressed:border-cobalt aria-pressed:bg-cobalt-wash aria-pressed:text-cobalt-ink">
+              {p.fullNameAr}
+            </button>
+          ))}
+        </div>
+      )}
+      <div className="mt-3">
+        {q.isPending ? <p className="text-sm text-ink-3">جاري التحميل…</p> : q.isError ? <Notice>{why(q.error)}</Notice> : <TrendList series={q.data.series} />}
+      </div>
+      <p className="mt-3 text-xs text-ink-3">الرسم للمتابعة بس. اسأل دكتورك عن معنى أي تغيير.</p>
+    </section>
   );
 }
 

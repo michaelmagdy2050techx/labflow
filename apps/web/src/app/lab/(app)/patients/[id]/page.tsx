@@ -22,6 +22,8 @@ import {
   Tag,
 } from "../../../model";
 import { ConsentsPanel } from "../consents";
+import { TrendList } from "../../../trends";
+import type { TrendSeries } from "../../../model";
 import { PatientDialog } from "../patient-form";
 
 interface Medical {
@@ -103,6 +105,8 @@ export default function PatientPage() {
       </div>
 
       <ConsentsPanel patientId={p.id} />
+
+      {can(c.access, "results.read") && <TrendsPanel id={p.id} />}
 
       {can(c.access, "orders.read") && <OrdersPanel id={p.id} />}
 
@@ -311,6 +315,30 @@ function OrdersPanel({ id }: { id: string }) {
           ))}
         </ul>
       )}
+    </Panel>
+  );
+}
+
+/** The patient's released results over time, opened on request (each opening is on record, like the medical file). */
+function TrendsPanel({ id }: { id: string }) {
+  const [shown, setShown] = useState(false);
+  const q = useQuery({ queryKey: ["trends", id, "all"], queryFn: () => labApi.get<{ series: TrendSeries[] }>(`/v1/patients/${id}/trends`), enabled: shown });
+  return (
+    <Panel title="تطوّر النتايج">
+      <div className="px-4 py-3 text-sm" data-testid="trends">
+        {!shown ? (
+          <div className="space-y-2">
+            <p className="text-ink-2">كل تحليل عمله المريض وقيمه على مر الزيارات، من النتايج اللي اتصدرت بس. كل مرة حد يفتحه بتتسجل باسمه.</p>
+            <Button onClick={() => setShown(true)}>اعرض تطوّر النتايج</Button>
+          </div>
+        ) : q.isPending ? (
+          <p className="text-ink-3">جاري التحميل…</p>
+        ) : q.isError ? (
+          <Notice>{errorText(q.error)}</Notice>
+        ) : (
+          <TrendList series={q.data.series} orderHref={(o) => `/results/${o}`} />
+        )}
+      </div>
     </Panel>
   );
 }

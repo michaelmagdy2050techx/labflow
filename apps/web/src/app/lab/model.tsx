@@ -809,7 +809,33 @@ export interface LabResult {
     testOptions: { id: string; valueAr: string; valueEn: string; isAbnormal: boolean }[];
   };
   returned: { by: string; comment: string | null; at: string; stage: string } | null;
+  /** the value the patient was last given for this test in an earlier order the reader may open */
+  previous: TrendPoint | null;
+  /** an earlier value exists, but only in an order the reader may not open */
+  previousElsewhere: boolean;
   lastDecision: { stage: string; decision: string; comment: string | null; version: number; at: string; actor: { id: string; fullNameAr: string } } | null;
+}
+/** One value the patient was given (released, or amended after release), as the report showed it. */
+export interface TrendPoint {
+  resultId?: string;
+  orderId: string;
+  orderNo: string;
+  /** when the sample was taken */
+  at: string;
+  value: string;
+  numeric: boolean;
+  unit: string | null;
+  flag: ResultFlag | null;
+  refLow: string | null;
+  refHigh: string | null;
+  refText: string | null;
+}
+/** One test over time; a unit change starts a new series. Points oldest first. */
+export interface TrendSeries {
+  test: { id: string; code: string; nameAr: string; nameEn: string };
+  unit: string | null;
+  numeric: boolean;
+  points: TrendPoint[];
 }
 /** NO_CONSENT: the patient has not agreed to result messages, so nothing was sent */
 export type NoticeOutcome = "SENT" | "FAILED" | "NO_EMAIL" | "NO_CONSENT";
