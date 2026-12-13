@@ -10,10 +10,12 @@ import { Button, Field, Input, Notice, Panel, Select, Textarea } from "@/compone
 import { ApiError } from "@/lib/api";
 import { errorText, labApi, useLab, useLabMutation } from "../../../context";
 import { noticeText, PatientNotices } from "../notices";
+import { CallForm, valueLine } from "../../critical/call-form";
 import { PreviousLine, TrendList } from "../../../trends";
 import {
   ageText,
   can,
+  type CriticalItem,
   currencyLabel,
   fmtDate,
   flagLabel,
@@ -334,8 +336,12 @@ function EntryForm({ r, onTrend }: { r: LabResult; orderId: string; onTrend: () 
 
 function CriticalLine({ r, branch }: { r: LabResult; branch: string }) {
   const c = useLab();
-  const [to, setTo] = useState("");
-  const log = useLabMutation((b: { notifiedTo: string }) => labApi.post(`/v1/results/${r.id}/critical-notification`, b));
+  const [open, setOpen] = useState(false);
+  const item = useQuery({
+    queryKey: ["critical-results", "one", r.id],
+    queryFn: () => labApi.get<CriticalItem>(`/v1/results/${r.id}/critical`),
+    enabled: !r.criticalNotifiedAt,
+  });
   if (r.criticalNotifiedAt)
     return (
       <p className="rounded-md bg-crit-wash px-3 py-1.5 text-xs text-crit">
@@ -343,23 +349,29 @@ function CriticalLine({ r, branch }: { r: LabResult; branch: string }) {
         {r.criticalNotifiedBy && ` ، بلّغه ${r.criticalNotifiedBy.fullNameAr}`}
       </p>
     );
+  const tries = item.data?.calls.length ?? 0;
   return (
-    <div className="rounded-md bg-crit-wash px-3 py-2 text-xs text-crit">
-      <p className="font-medium">نتيجة حرجة: لازم تبلّغ الطبيب أو المريض فوراً وتسجّل مين اتبلّغ قبل الاعتماد.</p>
+    <div className="flex flex-wrap items-center gap-2 rounded-md bg-crit-wash px-3 py-2 text-xs text-crit" data-testid={`critical-line-${r.id}`}>
+      <p className="font-medium">
+        نتيجة حرجة: لازم تبلّغ الطبيب أو المريض فوراً وتسجّل التبليغ قبل الاعتماد.
+        {tries > 0 && ` اتعمل ${tries} محاولة لحد دلوقتي.`}
+      </p>
       {can(c.access, "results.enter", branch) && (
-        <form
-          className="mt-2 flex flex-wrap items-center gap-2"
-          onSubmit={(e) => {
-            e.preventDefault();
-            log.mutate({ notifiedTo: to.trim() });
-          }}
-        >
-          <Input aria-label="اتبلّغ مين" placeholder="الاسم والصفة، مثلاً: الطبيب المعالج" className="max-w-72" value={to} maxLength={120} onChange={(e) => setTo(e.target.value)} />
-          <Button className="px-2.5 py-1" busy={log.isPending} disabled={to.trim().length < 3}>
-            سجّل التبليغ
-          </Button>
-          {log.isError && <span role="alert">{errorText(log.error)}</span>}
-        </form>
+        <Button className="px-2.5 py-1" disabled={!item.data} onClick={() => setOpen(true)}>
+          سجّل التبليغ
+        </Button>
+      )}
+      <Link href="/critical" className="underline">
+        كل النتايج الحرجة
+      </Link>
+      {item.data && (
+        <Dialog open={open} onClose={() => setOpen(false)} title="سجّل تبليغ بنتيجة حرجة" wide>
+          <CallForm
+            target={{ resultId: r.id, value: valueLine(item.data), patient: item.data.patient, doctor: item.data.order.referringDoctor }}
+            onDone={(reached) => reached && setOpen(false)}
+            onCancel={() => setOpen(false)}
+          />
+        </Dialog>
       )}
     </div>
   );

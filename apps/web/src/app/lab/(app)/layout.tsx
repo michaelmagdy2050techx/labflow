@@ -7,7 +7,7 @@ import { useEffect, type ReactNode } from "react";
 import { TubeCap } from "@/components/lab";
 import { ApiError } from "@/lib/api";
 import { LabCtx, labApi } from "../context";
-import { can, daysLeft, fmtDate, type LabContext } from "../model";
+import { can, type CriticalSummary, daysLeft, fmtDate, type LabContext, waited } from "../model";
 
 const INACTIVE = new Set(["SUSPENDED", "CANCELLED", "PENDING_DELETION"]);
 
@@ -24,6 +24,7 @@ const nav: { href: string; label: string; permission?: string | string[]; module
   { href: "/doctors", label: "الأطباء", permission: ["doctors.read", "doctors.manage", "doctors.stats", "doctors.contracts.read", "doctors.contracts.manage", "finance.expenses.approve"] },
   { href: "/specimens", label: "العينات", permission: "specimens.read" },
   { href: "/worklist", label: "شغل المعمل", permission: "results.read" },
+  { href: "/critical", label: "النتايج الحرجة", permission: "results.read" },
   { href: "/cash", label: "الخزنة", permission: "finance.cash" },
   { href: "/refunds", label: "الاسترداد", permission: "finance.refunds.request" },
   { href: "/expenses", label: "المصروفات", permission: "finance.expenses.submit" },
@@ -99,6 +100,7 @@ export default function LabShell({ children }: { children: ReactNode }) {
     items.map((n) => (
       <Link key={n.href} href={n.href} aria-current={active(n.href) ? "page" : undefined} className={cls}>
         {n.label}
+        {n.href === "/critical" && <CriticalCount />}
       </Link>
     ));
 
@@ -141,6 +143,7 @@ export default function LabShell({ children }: { children: ReactNode }) {
             </nav>
           </header>
           <StatusBanner c={c} suspended={suspended} />
+          {!suspended && can(c.access, "results.read") && path !== "/critical" && <CriticalBanner />}
           <main className="px-4 py-6 sm:px-6">{children}</main>
         </div>
       </div>
@@ -205,4 +208,40 @@ function StatusBanner({ c, suspended }: { c: LabContext; suspended: boolean }) {
     );
   }
   return null;
+}
+
+/** Critical values waiting for someone to be told, for the menu and the banner; one shared, polled query. */
+function useCriticalSummary() {
+  return useQuery({
+    queryKey: ["critical-summary"],
+    queryFn: () => labApi.get<CriticalSummary>("/v1/critical-results/summary"),
+    refetchInterval: 60_000,
+    refetchIntervalInBackground: true,
+  });
+}
+
+function CriticalCount() {
+  const q = useCriticalSummary();
+  if (!q.data?.open) return null;
+  return (
+    <span className={`ms-1.5 rounded-full px-1.5 text-xs font-semibold ${q.data.overdue ? "bg-crit text-white" : "bg-crit-wash text-crit"}`} data-testid="critical-count">
+      {q.data.open}
+    </span>
+  );
+}
+
+/** On every page until each critical value has been told: how many, and whether any waited too long. */
+function CriticalBanner() {
+  const q = useCriticalSummary();
+  const s = q.data;
+  if (!s?.open) return null;
+  return (
+    <div role={s.overdue ? "alert" : "status"} className="border-b border-crit/30 bg-crit-wash px-4 py-2.5 text-sm text-crit sm:px-6" data-testid="critical-banner">
+      <b>{s.open === 1 ? "في نتيجة حرجة" : `في ${s.open} نتايج حرجة`} محدش اتبلّغ بيها لسه.</b>
+      {s.overdue > 0 && ` ${s.overdue === s.open ? (s.open === 1 ? "عدّى عليها" : "كلهم عدّى عليهم") : `${s.overdue} منهم عدّى عليهم`} أكتر من ${waited(s.escalateAfterMinutes)}.`}{" "}
+      <Link href="/critical" className="font-medium underline">
+        افتح القايمة
+      </Link>
+    </div>
+  );
 }

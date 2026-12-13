@@ -1512,3 +1512,65 @@ export interface ImportResult {
   unchanged: number;
   priceChanges: number;
 }
+
+export type CriticalRecipient = "DOCTOR" | "PATIENT" | "NURSE" | "OTHER";
+export const recipientText: Record<CriticalRecipient, string> = { DOCTOR: "الطبيب", PATIENT: "المريض", NURSE: "التمريض", OTHER: "حد تاني" };
+export type CallMethod = "PHONE" | "IN_PERSON" | "OTHER";
+export const methodText: Record<CallMethod, string> = { PHONE: "تليفون", IN_PERSON: "وجهاً لوجه", OTHER: "طريقة تانية" };
+export interface CriticalCall {
+  id: string;
+  recipient: CriticalRecipient;
+  name: string;
+  phone: string | null;
+  method: CallMethod;
+  outcome: "REACHED" | "NO_ANSWER";
+  readBack: boolean;
+  note: string | null;
+  at: string;
+  by: { id: string; fullNameAr: string };
+}
+/** A critical value: who to call and every call made about it. */
+export interface CriticalItem {
+  id: string;
+  status: string;
+  valueNumeric: string | null;
+  valueText: string | null;
+  unit: string | null;
+  flag: ResultFlag | null;
+  refLow: string | null;
+  refHigh: string | null;
+  criticalLow: string | null;
+  criticalHigh: string | null;
+  enteredAt: string | null;
+  enteredBy: { id: string; fullNameAr: string } | null;
+  criticalNotifiedAt: string | null;
+  criticalNotifiedTo: string | null;
+  criticalNotifiedBy: { id: string; fullNameAr: string } | null;
+  criticalEscalatedAt: string | null;
+  waitingMin: number;
+  overdue: boolean;
+  test: { id: string; code: string; nameAr: string; nameEn: string };
+  patient: { id: string; patientNo: string; fullNameAr: string; phone: string | null };
+  order: { id: string; orderNo: string; branch: { id: string; nameAr: string }; referringDoctor: { id: string; fullNameAr: string; phone: string | null; clinicName: string | null } | null };
+  branch: { id: string; nameAr: string };
+  calls: CriticalCall[];
+}
+export interface CriticalSettings {
+  escalateAfterMinutes: number;
+  emailManagers: boolean;
+}
+export interface CriticalSummary {
+  open: number;
+  overdue: number;
+  escalateAfterMinutes: number;
+}
+/** "35 دقيقة" / "ساعة و10 دقايق" */
+export const waited = (min: number) => {
+  if (min < 1) return "أقل من دقيقة";
+  const h = Math.floor(min / 60);
+  const m = min % 60;
+  const mins = (n: number) => (n === 1 ? "دقيقة" : n === 2 ? "دقيقتين" : n <= 10 ? `${n} دقايق` : `${n} دقيقة`);
+  if (!h) return mins(m);
+  const hours = h === 1 ? "ساعة" : h === 2 ? "ساعتين" : `${h} ساعات`;
+  return m ? `${hours} و${mins(m)}` : hours;
+};
