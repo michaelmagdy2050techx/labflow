@@ -47,6 +47,18 @@ async function send(method: Method, path: string, body: unknown, freshCsrf: bool
   });
 }
 
+/** Hands a file to the browser's download. */
+export function saveFile(blob: Blob, name: string) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
+}
+
 async function toError(res: Response): Promise<ApiError> {
   const b = (await res.json().catch(() => null)) as { error?: { code?: string; message?: string; details?: unknown } } | null;
   return new ApiError(res.status, b?.error?.code ?? "HTTP_ERROR", b?.error?.message ?? "حصلت مشكلة. جرب تاني.", b?.error?.details);
@@ -68,7 +80,7 @@ export function createApi(refreshPath: string | null) {
     return refreshing;
   };
 
-  async function call<T>(method: Method, path: string, body?: unknown, extra?: Record<string, string>): Promise<T> {
+  async function raw(method: Method, path: string, body?: unknown, extra?: Record<string, string>): Promise<Response> {
     let res = await send(method, path, body, false, extra);
     if (res.status === 403) {
       const err = await toError(res.clone());
@@ -76,6 +88,11 @@ export function createApi(refreshPath: string | null) {
     }
     if (res.status === 401 && path !== refreshPath && (await refresh())) res = await send(method, path, body, false, extra);
     if (!res.ok) throw await toError(res);
+    return res;
+  }
+
+  async function call<T>(method: Method, path: string, body?: unknown, extra?: Record<string, string>): Promise<T> {
+    const res = await raw(method, path, body, extra);
     if (res.status === 204) return undefined as T;
     return (await res.json()) as T;
   }
@@ -90,6 +107,13 @@ export function createApi(refreshPath: string | null) {
     delete: <T = void>(path: string) => call<T>("DELETE", path),
     /** Sends a file (image, PDF or CSV) as the raw request body: PUT replaces an attachment, POST adds one or sends it to be read. */
     upload: <T = void>(path: string, file: File, method: "PUT" | "POST" = "PUT") => call<T>(method, path, file),
+    /** A file the server makes (PDF, ZPL), saved under the name it gives. With a body it is a POST. */
+    download: async (path: string, body?: unknown) => {
+      const res = await raw(body === undefined ? "GET" : "POST", path, body);
+      const name = /filename="([^"]+)"/.exec(res.headers.get("Content-Disposition") ?? "")?.[1] ?? "file";
+      saveFile(await res.blob(), name);
+      return name;
+    },
   };
 }
 

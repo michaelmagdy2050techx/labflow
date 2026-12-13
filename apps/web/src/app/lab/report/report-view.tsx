@@ -43,7 +43,32 @@ function VerifyQr({ code }: { code: string }) {
   return <div className="size-20 shrink-0" data-testid="verify-qr" aria-label="كود QR للتحقق من التقرير" role="img" dangerouslySetInnerHTML={{ __html: svg }} />;
 }
 
-export function ReportView({ data, toolbar }: { data: ReportData; toolbar?: ReactNode }) {
+/** Downloads the lab's PDF of this report version (the same file every time it is asked for). */
+function PdfButton({ onPdf }: { onPdf: () => Promise<unknown> }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const run = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      await onPdf();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "مقدرناش نجهز الملف. جرب تاني.");
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <>
+      {error && <span role="alert" className="text-xs text-crit">{error}</span>}
+      <button type="button" onClick={run} disabled={busy} data-testid="report-pdf" className="rounded-md border border-cobalt px-3 py-1.5 text-cobalt hover:bg-bench disabled:opacity-60">
+        {busy ? "بيتجهز…" : "نزّل PDF"}
+      </button>
+    </>
+  );
+}
+
+export function ReportView({ data, toolbar, onPdf }: { data: ReportData; toolbar?: ReactNode; onPdf?: () => Promise<unknown> }) {
   const { lab, branch, order, patient, report, approvedBy, results } = data;
   const groups = new Map<string, ReportData["results"]>();
   for (const r of results) {
@@ -56,6 +81,7 @@ export function ReportView({ data, toolbar }: { data: ReportData; toolbar?: Reac
       <style>{`@media print { @page { size: A4; margin: 14mm; } }`}</style>
       <div className="mb-4 flex flex-wrap items-center justify-end gap-2 print:hidden">
         {toolbar}
+        {onPdf && <PdfButton onPdf={onPdf} />}
         <button type="button" onClick={() => window.print()} className="rounded-md bg-cobalt px-3 py-1.5 text-white">
           اطبع
         </button>

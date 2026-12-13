@@ -77,6 +77,7 @@ export default function MyResults() {
     return (
       <ReportView
         data={report.data}
+        onPdf={() => publicApi.download("/v1/public/results/report/pdf", { token, accessToken: access })}
         toolbar={
           <button type="button" onClick={() => setAccess(null)} className="rounded-md border border-line px-3 py-1.5 hover:bg-bench">
             اقفل النتايج

@@ -7,7 +7,7 @@ import { Dialog } from "@/components/dialog";
 import { TubeCap } from "@/components/lab";
 import { Button, Field, Notice, Panel, Select, Textarea } from "@/components/ui";
 import { errorText, labApi, useLab, useLabMutation } from "../../context";
-import { can, capColorLabel, fmtDate, type OrderSpecimens, type RejectionReason, type Specimen, specimenEventLabel, specimenStatusLabel, specimenTone, Tag } from "../../model";
+import { can, capColorLabel, fmtDate, type LabelSettings, type OrderSpecimens, type RejectionReason, type Specimen, specimenEventLabel, specimenStatusLabel, specimenTone, Tag } from "../../model";
 
 export const useRejectionReasons = (enabled = true) =>
   useQuery({ queryKey: ["rejection-reasons"], queryFn: () => labApi.get<RejectionReason[]>("/v1/catalog/rejection-reasons"), enabled });
@@ -18,6 +18,7 @@ export function OrderSpecimensPanel({ orderId, branchId, cancelled }: { orderId:
   const q = useQuery({ queryKey: ["specimens", "order", orderId], queryFn: () => labApi.get<OrderSpecimens>(`/v1/orders/${orderId}/specimens`) });
   const [rejecting, setRejecting] = useState<Specimen | null>(null);
   const [openEvents, setOpenEvents] = useState<string | null>(null);
+  const [printer, setPrinter] = useState(false);
   const generate = useLabMutation(() => labApi.post<OrderSpecimens>(`/v1/orders/${orderId}/specimens/generate`));
   const collect = useLabMutation((id: string) => labApi.post<OrderSpecimens>(`/v1/specimens/${id}/collect`));
   const recollect = useLabMutation((id: string) => labApi.post<OrderSpecimens>(`/v1/specimens/${id}/recollect`));
@@ -35,13 +36,17 @@ export function OrderSpecimensPanel({ orderId, branchId, cancelled }: { orderId:
     <Panel
       title="العينات"
       actions={
-        specimens.length > 0 && (
-          <a href={`/labels/${orderId}`} target="_blank" rel="noopener" className="inline-flex items-center rounded-md border border-line bg-paper px-2.5 py-1 text-sm font-medium hover:bg-bench">
-            اطبع الملصقات
-          </a>
-        )
+        <div className="flex flex-wrap gap-2">
+          {can(c.access, "settings.manage") && <Button onClick={() => setPrinter(true)}>مقاس الملصق</Button>}
+          {specimens.length > 0 && (
+            <a href={`/labels/${orderId}`} target="_blank" rel="noopener" className="inline-flex items-center rounded-md border border-line bg-paper px-2.5 py-1 text-sm font-medium hover:bg-bench">
+              اطبع الملصقات
+            </a>
+          )}
+        </div>
       }
     >
+      <LabelPrinterDialog open={printer} onClose={() => setPrinter(false)} />
       <div className="space-y-3 p-4">
         {ungrouped.length > 0 && !cancelled && (
           <div className="rounded-md border border-dashed border-line px-3 py-3 text-sm">
@@ -185,6 +190,54 @@ export function RejectDialog({ specimen, onClose }: { specimen: Specimen | null;
             <Button tone="danger" busy={reject.isPending} disabled={!reasonId}>
               ارفض العينة
             </Button>
+          </div>
+        </form>
+      )}
+    </Dialog>
+  );
+}
+
+// width × height kept left to right inside the Arabic sentence
+const sizeText: Record<LabelSettings["size"], string> = { "50x25": "\u206650 × 25\u2069 مم", "38x25": "\u206638 × 25\u2069 مم", "57x32": "\u206657 × 32\u2069 مم" };
+
+/** The label roll and printer resolution every label of the lab is made for (PDF, ZPL and the browser print). */
+function LabelPrinterDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const q = useQuery({ queryKey: ["label-settings"], queryFn: () => labApi.get<LabelSettings>("/v1/lab/label-settings"), enabled: open });
+  const [draft, setDraft] = useState<Pick<LabelSettings, "size" | "dpi"> | null>(null);
+  const save = useLabMutation((v: Pick<LabelSettings, "size" | "dpi">) => labApi.put<LabelSettings>("/v1/lab/label-settings", v), () => {
+    setDraft(null);
+    onClose();
+  });
+  const v = draft ?? (q.data ? { size: q.data.size, dpi: q.data.dpi } : null);
+  return (
+    <Dialog open={open} onClose={() => { setDraft(null); onClose(); }} title="مقاس الملصق والطابعة">
+      {!v ? (
+        <p className="text-sm text-ink-3">{q.isError ? errorText(q.error) : "جاري التحميل…"}</p>
+      ) : (
+        <form
+          className="space-y-3"
+          onSubmit={(e) => {
+            e.preventDefault();
+            save.mutate(v);
+          }}
+        >
+          <Field label="مقاس رول الملصقات">
+            <Select value={v.size} onChange={(e) => setDraft({ ...v, size: e.target.value as LabelSettings["size"] })}>
+              {(Object.keys(sizeText) as LabelSettings["size"][]).map((k) => (
+                <option key={k} value={k}>{sizeText[k]}</option>
+              ))}
+            </Select>
+          </Field>
+          <Field label="دقة الطابعة الحرارية" hint="مكتوبة على الطابعة أو في دليلها: 203 أو 300 نقطة في البوصة (dpi). بتفرق في ملف ZPL بس.">
+            <Select value={v.dpi} onChange={(e) => setDraft({ ...v, dpi: Number(e.target.value) as LabelSettings["dpi"] })}>
+              <option value={203}>203 dpi</option>
+              <option value={300}>300 dpi</option>
+            </Select>
+          </Field>
+          {save.error && <Notice>{errorText(save.error)}</Notice>}
+          <div className="flex justify-end gap-2">
+            <Button type="button" onClick={() => { setDraft(null); onClose(); }}>إلغاء</Button>
+            <Button type="submit" tone="primary" busy={save.isPending}>احفظ</Button>
           </div>
         </form>
       )}

@@ -278,6 +278,13 @@ export const consentTone: Record<ConsentState, "ok" | "quiet" | "warn"> = { GRAN
 export type ResultType = "NUMERIC" | "TEXT" | "OPTION" | "CALCULATED";
 export const resultTypeLabel: Record<ResultType, string> = { NUMERIC: "رقم", TEXT: "نص", OPTION: "اختيار من قايمة", CALCULATED: "محسوب من تحاليل تانية" };
 export type CapColor = "lavender" | "red" | "gold" | "sky" | "grey" | "green";
+/** The lab's label roll (width × height, mm) and thermal printer resolution. */
+export interface LabelSettings {
+  size: "50x25" | "38x25" | "57x32";
+  dpi: 203 | 300;
+  sizes?: string[];
+}
+
 export const capColorLabel: Record<CapColor, string> = { lavender: "بنفسجي", red: "أحمر", gold: "أصفر/ذهبي", sky: "أزرق فاتح", grey: "رمادي", green: "أخضر" };
 
 export interface Lookup {

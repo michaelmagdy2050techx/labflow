@@ -350,6 +350,7 @@ function OpenReport({ orderId, onClose }: { orderId: string; onClose: () => void
     return (
       <ReportView
         data={q.data}
+        onPdf={() => portalApi.download(`/v1/portal/results/${orderId}/pdf`)}
         toolbar={
           <button type="button" onClick={onClose} className="rounded-md border border-line px-3 py-1.5 hover:bg-bench">
             رجوع لحسابي
