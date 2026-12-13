@@ -7,6 +7,7 @@ import { useEffect, type ReactNode } from "react";
 import { TubeCap } from "@/components/lab";
 import { ApiError } from "@/lib/api";
 import { LabCtx, labApi } from "../context";
+import { usePublicLab } from "../lab-name";
 import { can, type CriticalSummary, daysLeft, fmtDate, type LabContext, waited } from "../model";
 
 const INACTIVE = new Set(["SUSPENDED", "CANCELLED", "PENDING_DELETION"]);
@@ -37,6 +38,7 @@ const nav: { href: string; label: string; permission?: string | string[]; module
   { href: "/branches", label: "الفروع", permission: "branches.read" },
   { href: "/staff", label: "الموظفين", permission: "employees.read" },
   { href: "/roles", label: "الأدوار والصلاحيات", permission: "employees.read" },
+  { href: "/branding", label: "شكل المعمل", permission: "settings.branding" },
   { href: "/privacy-policy", label: "سياسة الخصوصية", permission: ["settings.manage", "patients.consents"] },
   { href: "/subscription", label: "الاشتراك", permission: "billing.manage", whileSuspended: true },
 ];
@@ -109,6 +111,7 @@ export default function LabShell({ children }: { children: ReactNode }) {
       <div className="flex min-h-dvh">
         <aside className="sticky top-0 hidden h-dvh w-60 shrink-0 flex-col border-e border-line bg-paper lg:flex">
           <div className="border-b border-line px-5 py-4">
+            <SideLogo />
             <p className="font-semibold">{c.lab.nameAr}</p>
             <p className="mt-0.5 text-xs text-ink-3">
               {c.branches.length === 1 ? c.branches[0]!.nameAr : `${c.branches.filter((b) => b.isActive).length} فروع`}
@@ -244,4 +247,12 @@ function CriticalBanner() {
       </Link>
     </div>
   );
+}
+
+/** The lab's logo above its name, when it uploaded one. */
+function SideLogo() {
+  const logo = usePublicLab().lab?.branding?.logoUrl;
+  if (!logo) return null;
+  // eslint-disable-next-line @next/next/no-img-element -- the lab's own file, served by the API
+  return <img src={logo} alt="" className="mb-2 max-h-12 max-w-40 object-contain" />;
 }

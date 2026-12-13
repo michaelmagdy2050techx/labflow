@@ -1574,3 +1574,17 @@ export const waited = (min: number) => {
   const hours = h === 1 ? "ساعة" : h === 2 ? "ساعتين" : `${h} ساعات`;
   return m ? `${hours} و${mins(m)}` : hours;
 };
+
+export interface LabBranding {
+  primaryColor: string | null;
+  reportFooterAr: string | null;
+  logo: { url: string; fileName: string; mime: string; sizeBytes: number } | null;
+}
+/** Contrast of a #rrggbb colour against white text (WCAG); the server asks for 4.5 or more. */
+export function contrastWithWhite(hex: string): number {
+  const ch = (i: number) => {
+    const v = parseInt(hex.slice(i, i + 2), 16) / 255;
+    return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+  };
+  return 1.05 / (0.2126 * ch(1) + 0.7152 * ch(3) + 0.0722 * ch(5) + 0.05);
+}

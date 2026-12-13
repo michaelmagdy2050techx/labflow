@@ -55,6 +55,24 @@
   }
 }
 
+/*
+  A lab's own colour, set at runtime from its settings (LabBrand), replaces the primary. Shades are mixed
+  from it, so one colour is enough. The server only accepts colours dark enough for white text.
+*/
+[data-lab-brand] {
+  --cobalt: var(--lab-brand);
+  --cobalt-ink: color-mix(in oklab, var(--lab-brand) 78%, black);
+  --cobalt-wash: color-mix(in oklab, var(--lab-brand) 10%, white);
+  --brand: var(--lab-brand);
+}
+@media (prefers-color-scheme: dark) {
+  [data-lab-brand]:not([data-theme="light"]) {
+    --cobalt: color-mix(in oklab, var(--lab-brand) 55%, white);
+    --cobalt-ink: color-mix(in oklab, var(--lab-brand) 35%, white);
+    --cobalt-wash: color-mix(in oklab, var(--lab-brand) 28%, #152029);
+  }
+}
+
 @theme inline {
   --color-bench: var(--bench);
   --color-paper: var(--paper);
